@@ -124,3 +124,4 @@ export interface VisualizerPluginToHost {
 }
 
 export * from './ipc.js';
+export * from './m1.js';

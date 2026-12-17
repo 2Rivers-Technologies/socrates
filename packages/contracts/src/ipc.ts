@@ -1,4 +1,17 @@
 import { z } from 'zod';
+import {
+  AppSettingsSnapshotSchema,
+  BackupResultSchema,
+  CourseLessonViewSchema,
+  DueReviewCardSchema,
+  FsrsRatingSchema,
+  MarginThreadSchema,
+  ProviderRoleSlotSchema,
+  SttDownloadStateSchema,
+  SttEngineIdSchema,
+  StudyModeSchema,
+  StudyTurnResponseSchema,
+} from './m1.js';
 
 /**
  * Shared IPC & RPC protocol contracts between:
@@ -180,6 +193,273 @@ export const CoreRpcSchemas = {
       courses: z.array(CourseCardSummarySchema),
     }),
   },
+
+  // --- M1 Slice 2: Course Lessons, Packages, FSRS, Importers, Backups ---
+  'courses.listLessons': {
+    params: z.object({ courseId: z.string().min(1) }),
+    result: z.object({
+      courseId: z.string(),
+      lessons: z.array(
+        z.object({
+          lessonUuid: z.string(),
+          order: z.number().int().nonnegative(),
+          title: z.string(),
+          relativePath: z.string(),
+          readingMinutes: z.number().int().positive(),
+          conceptIds: z.array(z.string()),
+          completed: z.boolean(),
+        }),
+      ),
+    }),
+  },
+  'courses.getLesson': {
+    params: z.object({
+      courseId: z.string().min(1),
+      lessonUuid: z.string().min(1),
+    }),
+    result: CourseLessonViewSchema,
+  },
+  'courses.importFolder': {
+    params: z.object({ sourceDir: z.string().min(1) }),
+    result: z.object({
+      courseId: z.string(),
+      slug: z.string(),
+      contentVersion: z.string(),
+      importedLessons: z.number().int().nonnegative(),
+      importedConcepts: z.number().int().nonnegative(),
+      importedQuestions: z.number().int().nonnegative(),
+      deprecatedCount: z.number().int().nonnegative(),
+    }),
+  },
+  'courses.exportFolder': {
+    params: z.object({
+      courseId: z.string().min(1),
+      targetDir: z.string().min(1),
+    }),
+    result: z.object({
+      exportedPath: z.string(),
+      fileCount: z.number().int().nonnegative(),
+    }),
+  },
+  'fsrs.getDueQueue': {
+    params: z
+      .object({
+        courseId: z.string().optional(),
+        limit: z.number().int().positive().max(100).default(25),
+      })
+      .default({ limit: 25 }),
+    result: z.object({
+      cards: z.array(DueReviewCardSchema),
+      totalDue: z.number().int().nonnegative(),
+    }),
+  },
+  'fsrs.submitReview': {
+    params: z.object({
+      cardId: z.string().min(1),
+      rating: FsrsRatingSchema,
+      wasCorrect: z.boolean(),
+      statedConfidence: z.number().min(0).max(1).optional(),
+      responseMs: z.number().int().nonnegative().optional(),
+      thinkingFieldText: z.string().optional(),
+      sessionId: z.string().optional(),
+      sourceEvent: z
+        .enum(['fsrs_review', 'alvar_check', 'socratic_synthetic_again', 'offline_drill'])
+        .default('fsrs_review'),
+    }),
+    result: z.object({
+      cardId: z.string(),
+      newState: z.number().int().min(0).max(3),
+      newDueAt: z.string(),
+      newStability: z.number(),
+      newDifficulty: z.number(),
+      scheduledDays: z.number().int().nonnegative(),
+      sleepGateHeld: z.boolean(),
+      knowledgeCollapseProtected: z.boolean(),
+    }),
+  },
+  'importers.importMirJsonl': {
+    params: z.object({
+      courseId: z.string().optional(),
+      jsonlText: z.string().min(1),
+      confirmOfficialKey: z.boolean().default(false),
+    }),
+    result: z.object({
+      importedCount: z.number().int().nonnegative(),
+      skippedCount: z.number().int().nonnegative(),
+      createdCardsCount: z.number().int().nonnegative(),
+    }),
+  },
+  'importers.importAnkiJson': {
+    params: z.object({
+      deckName: z.string().min(1),
+      courseId: z.string().optional(),
+      notes: z.array(
+        z.object({
+          guid: z.string().min(1),
+          frontHtml: z.string().min(1),
+          backHtml: z.string().min(1),
+          tags: z.array(z.string()).default([]),
+        }),
+      ),
+      humanConfirmed: z.boolean().default(false),
+    }),
+    result: z.object({
+      stagedCount: z.number().int().nonnegative(),
+      promotedCount: z.number().int().nonnegative(),
+      deckConceptId: z.string(),
+    }),
+  },
+  'backup.runNow': {
+    params: z.object({ targetCloudDir: z.string().min(1) }),
+    result: BackupResultSchema,
+  },
+
+  // --- M1 Slice 3/4: Study Sessions, Riddled Margins, Graph FTS5, Settings, STT, MCP ---
+  'study.startSession': {
+    params: z.object({
+      courseId: z.string().optional(),
+      conceptId: z.string().optional(),
+      mode: StudyModeSchema,
+    }),
+    result: z.object({
+      sessionId: z.string(),
+      mode: StudyModeSchema,
+      initialPrompt: z.string(),
+      targetConceptTitle: z.string().nullable(),
+      targetPropositionId: z.string().nullable(),
+      tierUsed: z.enum([
+        'primary_cloud',
+        'secondary_cheap_api',
+        'opt_in_local_llm',
+        'zero_ai_offline',
+      ]),
+    }),
+  },
+  'study.submitTurn': {
+    params: z.object({
+      sessionId: z.string().min(1),
+      learnerInput: z.string().min(1),
+      statedConfidence: z.number().min(0).max(1).optional(),
+      action: z.enum(['answer', 'park_and_return', 'idk']).default('answer'),
+    }),
+    result: StudyTurnResponseSchema,
+  },
+  'margins.list': {
+    params: z.object({
+      targetType: z.enum(['course_lesson', 'riddled_note']),
+      targetId: z.string().min(1),
+    }),
+    result: z.object({
+      threads: z.array(MarginThreadSchema),
+      orphanedCount: z.number().int().nonnegative(),
+    }),
+  },
+  'margins.createThread': {
+    params: z.object({
+      targetType: z.enum(['course_lesson', 'riddled_note']),
+      targetId: z.string().min(1),
+      anchorQuote: z.string().min(1),
+      anchorPrefix: z.string().optional(),
+      anchorSuffix: z.string().optional(),
+      mode: z.enum(['when_you_ask', 'think_with_you', 'visualize']).default('when_you_ask'),
+      userPrompt: z.string().min(1),
+      surroundingContext: z.string().optional(),
+    }),
+    result: MarginThreadSchema,
+  },
+  'margins.replyThread': {
+    params: z.object({
+      threadId: z.string().min(1),
+      userPrompt: z.string().min(1),
+    }),
+    result: MarginThreadSchema,
+  },
+  'notes.list': {
+    params: z.object({}).default({}),
+    result: z.object({
+      notes: z.array(
+        z.object({
+          noteId: z.string(),
+          title: z.string(),
+          updatedAt: z.string(),
+        }),
+      ),
+    }),
+  },
+  'notes.read': {
+    params: z.object({ noteId: z.string().min(1) }),
+    result: z.object({
+      noteId: z.string(),
+      title: z.string(),
+      contentMd: z.string(),
+      updatedAt: z.string(),
+    }),
+  },
+  'notes.save': {
+    params: z.object({
+      noteId: z.string().optional(),
+      title: z.string().min(1),
+      contentMd: z.string(),
+    }),
+    result: z.object({
+      noteId: z.string(),
+      title: z.string(),
+      updatedAt: z.string(),
+    }),
+  },
+  'graph.search': {
+    params: z.object({
+      query: z.string().min(1),
+      limit: z.number().int().positive().max(50).default(20),
+    }),
+    result: z.object({
+      concepts: z.array(ConceptSummarySchema),
+      propositions: z.array(
+        z.object({
+          id: z.string(),
+          conceptId: z.string(),
+          statement: z.string(),
+          verificationStatus: z.enum(['verified_source', 'human_confirmed', 'unverified']),
+        }),
+      ),
+    }),
+  },
+  'settings.get': {
+    params: z.object({}).default({}),
+    result: AppSettingsSnapshotSchema,
+  },
+  'settings.update': {
+    params: z.object({
+      offlineMode: z.boolean().optional(),
+      monthlyBudgetCapUsd: z.number().positive().optional(),
+      cloudBackupDir: z.string().nullable().optional(),
+      localLlmBaseUrl: z.string().nullable().optional(),
+      localLlmModel: z.string().nullable().optional(),
+      sttEngine: SttEngineIdSchema.optional(),
+      mcpEnabled: z.boolean().optional(),
+      slotOverride: z
+        .object({
+          slot: ProviderRoleSlotSchema,
+          providerId: z.string().optional(),
+          modelId: z.string().optional(),
+          customSystemPrompt: z.string().nullable().optional(),
+        })
+        .optional(),
+    }),
+    result: AppSettingsSnapshotSchema,
+  },
+  'stt.getStatus': {
+    params: z.object({}).default({}),
+    result: SttDownloadStateSchema,
+  },
+  'stt.startDownload': {
+    params: z.object({ engine: SttEngineIdSchema }),
+    result: SttDownloadStateSchema,
+  },
+  'stt.cancelDownload': {
+    params: z.object({}).default({}),
+    result: SttDownloadStateSchema,
+  },
 } as const;
 
 export type CoreRpcMethod = keyof typeof CoreRpcSchemas;
@@ -206,6 +486,29 @@ export const RENDERER_ALLOWED_METHODS: ReadonlySet<string> = new Set<CoreRpcMeth
   'courses.list',
   'courses.getOverview',
   'courses.seedDemo',
+  'courses.listLessons',
+  'courses.getLesson',
+  'courses.importFolder',
+  'courses.exportFolder',
+  'fsrs.getDueQueue',
+  'fsrs.submitReview',
+  'importers.importMirJsonl',
+  'importers.importAnkiJson',
+  'backup.runNow',
+  'study.startSession',
+  'study.submitTurn',
+  'margins.list',
+  'margins.createThread',
+  'margins.replyThread',
+  'notes.list',
+  'notes.read',
+  'notes.save',
+  'graph.search',
+  'settings.get',
+  'settings.update',
+  'stt.getStatus',
+  'stt.startDownload',
+  'stt.cancelDownload',
 ]);
 
 export const RpcRequestEnvelopeSchema = z.object({

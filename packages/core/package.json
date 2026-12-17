@@ -22,6 +22,8 @@
   },
   "dependencies": {
     "@socrates/contracts": "0.1.0",
+    "@socrates/pedagogy": "0.1.0",
+    "@socrates/providers": "0.1.0",
     "better-sqlite3": "^13.2.0",
     "ts-fsrs": "^6.0.1",
     "zod": "^4.3.0"
