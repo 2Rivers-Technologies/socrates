@@ -1,0 +1,148 @@
+{
+  "concepts": [
+    {
+      "id": "concept-cs336-bpe",
+      "canonicalKey": "cs336.bpe_tokenization",
+      "slug": "bpe-tokenization",
+      "title": "Byte-Pair Encoding (BPE) & Vocabulary Trade-offs",
+      "domain": "CS / Deep Learning Systems",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-cs336-bpe-merge",
+          "kind": "procedure",
+          "statement": "Byte-level BPE initializes a 256-byte vocabulary and iteratively merges the most frequent adjacent byte or token pair across the training corpus.",
+          "sources": [
+            {
+              "sourceId": "src-cs336-ref",
+              "locator": "§1 BPE Tokenization",
+              "excerpt": "Byte-level BPE initializes a 256-byte vocabulary and iteratively merges the most frequent adjacent byte or token pair across the training corpus."
+            }
+          ]
+        },
+        {
+          "id": "prop-cs336-bpe-vocab-tradeoff",
+          "kind": "reasoning_chain",
+          "statement": "Larger BPE vocabularies shorten tokenized sequence length and reduce attention compute per document at the cost of a larger embedding and LM-head matrix.",
+          "sources": [
+            {
+              "sourceId": "src-cs336-ref",
+              "locator": "§1 Vocabulary Trade-offs",
+              "excerpt": "Increasing the BPE vocabulary size reduces sequence length in tokens per document, which lowers attention compute per document, at the cost of a larger token embedding and LM-head output projection matrix."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-cs336-attention",
+      "canonicalKey": "cs336.scaled_dot_product_attention",
+      "slug": "scaled-dot-product-attention",
+      "title": "Scaled Dot-Product Attention",
+      "domain": "CS / Deep Learning Systems",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-cs336-attn-scaling",
+          "kind": "fact",
+          "statement": "Dividing QK^T by sqrt(d_k) prevents dot-product variance from growing linearly with head dimension d_k and saturating softmax gradients.",
+          "sources": [
+            {
+              "sourceId": "src-cs336-ref",
+              "locator": "§2 Scaled Attention",
+              "excerpt": "Scaled dot-product attention computes softmax(Q K^T / sqrt(d_k)) V, where dividing by sqrt(d_k) prevents dot-product variance from growing linearly with head dimension d_k and saturating the softmax gradient."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-cs336-kv-cache",
+      "canonicalKey": "cs336.kv_cache_memory_accounting",
+      "slug": "kv-cache-memory-accounting",
+      "title": "KV Cache Memory Accounting & Grouped-Query Attention",
+      "domain": "CS / Deep Learning Systems",
+      "targetLevel": 5,
+      "propositions": [
+        {
+          "id": "prop-cs336-kv-formula",
+          "kind": "fact",
+          "statement": "KV-cache memory scales linearly with batch size, sequence length, layers, KV heads, and head dimension: 2 * n_layers * n_kv_heads * d_head * seq_len * batch_size * bytes_per_element.",
+          "sources": [
+            {
+              "sourceId": "src-cs336-ref",
+              "locator": "§2 KV Cache Accounting",
+              "excerpt": "During autoregressive decoding, KV-cache memory scales linearly with batch size, sequence length, number of layers, key-value head count, and head dimension according to KV_cache_bytes = 2 * n_layers * n_kv_heads * d_head * seq_len * batch_size * bytes_per_element."
+            }
+          ]
+        },
+        {
+          "id": "prop-cs336-gqa",
+          "kind": "reasoning_chain",
+          "statement": "Grouped-Query Attention (GQA) reduces KV-cache memory by having multiple query heads share a smaller number of key and value heads.",
+          "sources": [
+            {
+              "sourceId": "src-cs336-ref",
+              "locator": "§2 Grouped-Query Attention",
+              "excerpt": "Grouped-Query Attention (GQA) reduces KV-cache memory footprint relative to Multi-Head Attention (MHA) by having multiple query heads share a smaller number of key and value heads."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-cs336-scaling-precision",
+      "canonicalKey": "cs336.chinchilla_bf16_fp8",
+      "slug": "chinchilla-bf16-fp8",
+      "title": "Chinchilla Scaling Laws & BF16/FP8 Mixed Precision",
+      "domain": "CS / Deep Learning Systems",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-cs336-chinchilla",
+          "kind": "fact",
+          "statement": "Under Chinchilla compute-optimal scaling (C approx 6ND), parameters N and tokens D scale proportionally, yielding ~20 training tokens per parameter.",
+          "sources": [
+            {
+              "sourceId": "src-cs336-ref",
+              "locator": "§3 Chinchilla Scaling",
+              "excerpt": "Under Chinchilla compute-optimal scaling laws for a fixed FLOP budget C approx 6 N D, model parameter count N and training token count D should be scaled in equal proportion, yielding roughly 20 training tokens per parameter."
+            }
+          ]
+        },
+        {
+          "id": "prop-cs336-bf16",
+          "kind": "fact",
+          "statement": "BF16 preserves FP32's 8-bit exponent range while halving memory, avoiding the narrow dynamic range that requires loss scaling in FP16.",
+          "sources": [
+            {
+              "sourceId": "src-cs336-ref",
+              "locator": "§3 Mixed Precision",
+              "excerpt": "Mixed-precision training with BF16 preserves the 8-bit exponent range of FP32 while reducing activation and weight memory by half, avoiding the narrow dynamic range that often requires loss scaling in FP16."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "fromConceptId": "concept-cs336-attention",
+      "toConceptId": "concept-cs336-bpe",
+      "relation": "requires",
+      "weight": 1.0
+    },
+    {
+      "fromConceptId": "concept-cs336-kv-cache",
+      "toConceptId": "concept-cs336-attention",
+      "relation": "requires",
+      "weight": 1.0
+    },
+    {
+      "fromConceptId": "concept-cs336-scaling-precision",
+      "toConceptId": "concept-cs336-attention",
+      "relation": "requires",
+      "weight": 1.0
+    }
+  ]
+}

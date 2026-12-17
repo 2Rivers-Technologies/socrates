@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type Database from 'better-sqlite3';
 import type {
   ConceptSummary,
@@ -7,6 +9,10 @@ import type {
   ExamTargetSummary,
 } from '@socrates/contracts';
 import { createEmptyCard } from 'ts-fsrs';
+import { installCoursePackage } from '../courses/package-loader.js';
+import type { SingleWriterQueue } from './writer-queue.js';
+
+const STARTER_PACKS_DIR = fileURLToPath(new URL('../../starter-packs', import.meta.url));
 
 export class CourseNotFoundError extends Error {
   readonly code = 'COURSE_NOT_FOUND';
@@ -450,6 +456,77 @@ export function seedStarterCourses(
           emptyCard.lapses,
         );
       }
+    }
+
+    seededCount += 1;
+  }
+
+  return seededCount;
+}
+
+/**
+ * Installs real MIT-licensed starter packs from packages/core/starter-packs/<slug>/
+ * using installCoursePackage (Carbon #7/#9/#11), and ensures exam_targets are seeded.
+ */
+export async function seedStarterCoursesFromPacks(
+  writerQueue: SingleWriterQueue,
+  slugs?: string[],
+  dataDir?: string,
+): Promise<number> {
+  const targetSlugs =
+    slugs === undefined ? AVAILABLE_STARTER_SLUGS : slugs.filter((s) => s in STARTER_COURSES);
+
+  if (targetSlugs.length === 0) {
+    return 0;
+  }
+
+  if (!dataDir) {
+    return writerQueue.writeTransaction((db) => seedStarterCourses(db, targetSlugs));
+  }
+
+  let seededCount = 0;
+
+  for (const slug of targetSlugs) {
+    const existing = writerQueue.read(
+      (db) => db.prepare('SELECT id FROM courses WHERE slug = ?').get(slug) as { id: string } | undefined,
+    );
+    if (existing) {
+      continue;
+    }
+
+    const packDir = path.join(STARTER_PACKS_DIR, slug);
+    if (!fs.existsSync(path.join(packDir, 'course.json'))) {
+      // Fallback to in-memory seed if starter-pack directory is missing
+      seededCount += await writerQueue.writeTransaction((db) =>
+        seedStarterCourses(db, [slug], dataDir),
+      );
+      continue;
+    }
+
+    const installed = await installCoursePackage(writerQueue, dataDir, packDir);
+    const seedMeta = STARTER_COURSES[slug];
+    if (seedMeta?.examTarget) {
+      await writerQueue.writeTransaction((db) => {
+        const hasExam = db
+          .prepare('SELECT id FROM exam_targets WHERE course_id = ? LIMIT 1')
+          .get(installed.courseId);
+        if (!hasExam) {
+          const examDate = new Date(
+            Date.now() + seedMeta.examTarget!.daysOut * 86_400_000,
+          ).toISOString();
+          db.prepare(
+            `INSERT INTO exam_targets (id, course_id, title, exam_date, target_retention, daily_new_cap)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          ).run(
+            randomUUID(),
+            installed.courseId,
+            seedMeta.examTarget!.title,
+            examDate,
+            seedMeta.examTarget!.targetRetention,
+            seedMeta.examTarget!.dailyNewCap,
+          );
+        }
+      });
     }
 
     seededCount += 1;

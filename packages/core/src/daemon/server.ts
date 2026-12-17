@@ -1,7 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import type { RecoveryReport } from '@socrates/contracts';
+import {
+  ProviderRouter,
+  SpendBudgetGate,
+  SttManager,
+} from '@socrates/providers';
 import { runBootCrashRecovery } from '../db/crash-recovery.js';
 import { ensureDataDirectories, runMigrations } from '../db/migrator.js';
 import { SingleWriterQueue } from '../db/writer-queue.js';
+import { LocalMcpServer } from '../mcp/mcp-server.js';
 import { CoreRpcRouter } from '../rpc/router.js';
 import { ProcessLock } from './process-lock.js';
 import { SecretsStore } from './secrets-store.js';
@@ -27,6 +34,10 @@ export interface CoreDaemonHandle {
   shutdown(): Promise<void>;
 }
 
+function getCurrentMonthPrefix(): string {
+  return new Date().toISOString().slice(0, 7); // YYYY-MM
+}
+
 export async function startCoreDaemon(
   options: StartCoreDaemonOptions,
 ): Promise<CoreDaemonHandle> {
@@ -37,6 +48,7 @@ export async function startCoreDaemon(
   const lock = ProcessLock.acquire(options.dataDir, socketPath);
   let writerQueue: SingleWriterQueue | null = null;
   let transport: CoreTransport | null = null;
+  let mcpServer: LocalMcpServer | null = null;
   const secretsStore = new SecretsStore();
 
   let shutdownPromise: Promise<void> | null = null;
@@ -49,6 +61,13 @@ export async function startCoreDaemon(
         secretsStore.clear();
       } catch {
         // ignore
+      }
+      if (mcpServer && mcpServer.isRunning) {
+        try {
+          await mcpServer.stop();
+        } catch {
+          // ignore
+        }
       }
       if (transport) {
         try {
@@ -78,6 +97,59 @@ export async function startCoreDaemon(
     writerQueue = new SingleWriterQueue(migrationResult.dbPath);
     const recovery = await runBootCrashRecovery(writerQueue, options.dataDir);
     const settingsStore = new SettingsStore(options.dataDir);
+    const initialSettings = settingsStore.read();
+
+    const initialSpentMtdUsd = writerQueue.read((db) => {
+      const monthLike = `${getCurrentMonthPrefix()}%`;
+      const row = db
+        .prepare(
+          `SELECT COALESCE(SUM(estimated_usd), 0.0) AS total
+           FROM spend_ledger
+           WHERE ts LIKE ?`,
+        )
+        .get(monthLike) as { total: number };
+      return row.total;
+    });
+
+    const activeWriterQueue = writerQueue;
+    const budgetGate = new SpendBudgetGate({
+      monthlyCapUsd: initialSettings.monthlyBudgetCapUsd,
+      initialSpentMtdUsd,
+      onRecordSpend: (event) => {
+        void activeWriterQueue.writeTransaction((db) => {
+          db.prepare(
+            `INSERT OR IGNORE INTO spend_ledger (
+               id, idempotency_key, ts, role_slot, provider_id, model_id,
+               input_tokens, output_tokens, audio_seconds, images_count, estimated_usd
+             ) VALUES (?, ?, ?, 'router', 'routed', 'routed', 0, 0, 0, 0, ?)`,
+          ).run(
+            randomUUID(),
+            event.idempotencyKey ?? event.reservationId,
+            event.recordedAt,
+            event.actualUsd,
+          );
+        });
+      },
+    });
+
+    const providerRouter = new ProviderRouter({
+      budgetGate,
+      getApiKey: (providerId) => secretsStore.getSecret(providerId),
+      offlineMode: initialSettings.offlineMode,
+      localLlmConfig:
+        initialSettings.localLlmBaseUrl && initialSettings.localLlmModel
+          ? {
+              baseUrl: initialSettings.localLlmBaseUrl,
+              modelId: initialSettings.localLlmModel,
+            }
+          : null,
+    });
+
+    const sttManager = new SttManager({ dataDir: options.dataDir });
+    mcpServer = new LocalMcpServer({ writerQueue: activeWriterQueue, port: 0 });
+    if (initialSettings.mcpEnabled) {
+      await mcpServer.start();
+    }
 
     const router = new CoreRpcRouter({
       dataDir: options.dataDir,
@@ -85,9 +157,13 @@ export async function startCoreDaemon(
       appliedMigrations: migrationResult.allVersions,
       recovery,
       startedAtMs: Date.now(),
-      writerQueue,
+      writerQueue: activeWriterQueue,
       secretsStore,
       settingsStore,
+      budgetGate,
+      providerRouter,
+      sttManager,
+      mcpServer,
       onShutdownRequested: (reason?: string) => {
         setImmediate(() => {
           void shutdown().then(() => {

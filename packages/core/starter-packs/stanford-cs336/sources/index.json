@@ -1,0 +1,10 @@
+{
+  "sources": [
+    {
+      "id": "src-cs336-ref",
+      "kind": "course_lesson",
+      "title": "Stanford CS336: Language Modeling From Scratch — MIT Technical Reference",
+      "uriOrPath": "sources/refs/cs336-reference.md"
+    }
+  ]
+}

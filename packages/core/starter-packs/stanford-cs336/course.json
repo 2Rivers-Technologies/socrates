@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0.0",
+  "courseUuid": "22222222-2222-4222-8222-222222222201",
+  "slug": "stanford-cs336",
+  "title": "Stanford CS336 — Language Modeling from Scratch",
+  "domain": "CS / Deep Learning Systems",
+  "contentVersion": "1.0.0",
+  "licence": "MIT",
+  "authors": ["Socrates Open Curriculum"],
+  "lessons": [
+    {
+      "lessonUuid": "22222222-2222-4222-8222-222222222301",
+      "order": 1,
+      "title": "Byte-Pair Encoding & Vocabulary Trade-offs",
+      "relativePath": "lessons/01-bpe-tokenization.md",
+      "conceptIds": ["concept-cs336-bpe"]
+    },
+    {
+      "lessonUuid": "22222222-2222-4222-8222-222222222302",
+      "order": 2,
+      "title": "Scaled Dot-Product Attention & KV Cache Memory Accounting",
+      "relativePath": "lessons/02-transformer-attention-kv-cache.md",
+      "conceptIds": ["concept-cs336-attention", "concept-cs336-kv-cache"]
+    },
+    {
+      "lessonUuid": "22222222-2222-4222-8222-222222222303",
+      "order": 3,
+      "title": "Chinchilla Compute-Optimal Scaling & BF16/FP8 Training",
+      "relativePath": "lessons/03-scaling-laws-mixed-precision.md",
+      "conceptIds": ["concept-cs336-scaling-precision"]
+    }
+  ]
+}

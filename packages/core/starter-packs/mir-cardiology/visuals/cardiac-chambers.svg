@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-label="Cardiac Chambers, Valves, SA Node and LAD">
+  <defs>
+    <linearGradient id="ra-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#dbeafe"/>
+      <stop offset="100%" stop-color="#bfdbfe"/>
+    </linearGradient>
+    <linearGradient id="lv-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fee2e2"/>
+      <stop offset="100%" stop-color="#fecaca"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background cardiac silhouette -->
+  <path d="M190,85 C120,110 105,210 140,295 C175,365 280,395 365,380 C455,365 510,285 495,185 C485,115 415,75 335,78 C275,80 235,70 190,85 Z"
+        fill="#f8fafc" stroke="#94a3b8" stroke-width="2.5"/>
+
+  <!-- Right Atrium -->
+  <g id="right-atrium" data-part-id="right-atrium" data-label="Right Atrium">
+    <path d="M145,140 C130,185 145,235 195,245 L255,235 L255,135 C220,115 165,118 145,140 Z"
+          fill="url(#ra-grad)" stroke="#2563eb" stroke-width="2"/>
+    <text x="195" y="190" text-anchor="middle" font-size="13" font-weight="600" fill="#1e3a8a" data-label="true">Right Atrium</text>
+  </g>
+
+  <!-- SA Node -->
+  <g id="sa-node" data-part-id="sa-node" data-label="SA Node (Pacemaker)">
+    <circle cx="170" cy="145" r="11" fill="#facc15" stroke="#ca8a04" stroke-width="2"/>
+    <text x="112" y="112" text-anchor="middle" font-size="12" font-weight="600" fill="#854d0e" data-label="true">SA Node</text>
+    <line x1="128" y1="118" x2="162" y2="138" stroke="#ca8a04" stroke-width="1.5" stroke-dasharray="3,2"/>
+  </g>
+
+  <!-- Left Ventricle -->
+  <g id="left-ventricle" data-part-id="left-ventricle" data-label="Left Ventricle">
+    <path d="M325,215 L455,195 C478,255 445,345 365,365 C325,375 315,315 325,215 Z"
+          fill="url(#lv-grad)" stroke="#dc2626" stroke-width="2.5"/>
+    <text x="395" y="290" text-anchor="middle" font-size="14" font-weight="700" fill="#7f1d1d" data-label="true">Left Ventricle</text>
+  </g>
+
+  <!-- Mitral Valve -->
+  <g id="mitral-valve" data-part-id="mitral-valve" data-label="Mitral Valve">
+    <path d="M350,192 L372,216 M398,188 L378,216" stroke="#7c3aed" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="375" cy="202" r="16" fill="transparent" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="3,3"/>
+    <text x="485" y="152" text-anchor="start" font-size="12" font-weight="600" fill="#5b21b6" data-label="true">Mitral Valve</text>
+    <line x1="480" y1="150" x2="392" y2="196" stroke="#7c3aed" stroke-width="1.5"/>
+  </g>
+
+  <!-- Aortic Valve -->
+  <g id="aortic-valve" data-part-id="aortic-valve" data-label="Aortic Valve">
+    <ellipse cx="322" cy="170" rx="16" ry="10" fill="#fef3c7" stroke="#d97706" stroke-width="2.5"/>
+    <path d="M312,170 L332,170 M322,163 L322,177" stroke="#d97706" stroke-width="1.8"/>
+    <text x="322" y="54" text-anchor="middle" font-size="12" font-weight="600" fill="#92400e" data-label="true">Aortic Valve</text>
+    <line x1="322" y1="60" x2="322" y2="158" stroke="#d97706" stroke-width="1.5"/>
+  </g>
+
+  <!-- Coronary LAD -->
+  <g id="coronary-lad" data-part-id="coronary-lad" data-label="Left Anterior Descending (LAD)">
+    <path d="M332,175 C355,205 340,260 345,342" fill="none" stroke="#b91c1c" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M342,245 L380,260 M344,292 L385,305" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linecap="round"/>
+    <text x="515" y="340" text-anchor="start" font-size="12" font-weight="600" fill="#991b1b" data-label="true">Coronary LAD</text>
+    <line x1="510" y1="336" x2="352" y2="310" stroke="#b91c1c" stroke-width="1.5"/>
+  </g>
+</svg>

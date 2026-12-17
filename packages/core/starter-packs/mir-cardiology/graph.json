@@ -1,0 +1,142 @@
+{
+  "concepts": [
+    {
+      "id": "concept-mir-cardiac-cycle",
+      "canonicalKey": "cardiology.cardiac_cycle_pv_loops",
+      "slug": "cardiac-cycle-pv-loops",
+      "title": "Cardiac Cycle, Valve Sounds & Pressure-Volume Loops",
+      "domain": "Medicine / MIR",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-mir-isovol-contraction",
+          "kind": "fact",
+          "statement": "During isovolumetric contraction, ventricular pressure rises rapidly while both the mitral and aortic valves remain closed, keeping ventricular volume constant at EDV.",
+          "sources": [
+            {
+              "sourceId": "src-mir-cardio-ref",
+              "locator": "§1 Cardiac Cycle",
+              "excerpt": "During isovolumetric contraction, ventricular pressure rises rapidly while both the mitral and aortic valves remain closed, keeping ventricular volume constant at the end-diastolic volume (EDV)."
+            }
+          ]
+        },
+        {
+          "id": "prop-mir-heart-sounds",
+          "kind": "fact",
+          "statement": "S1 marks closure of the mitral and tricuspid AV valves at systole onset, whereas S2 marks closure of the aortic and pulmonic semilunar valves at diastole onset.",
+          "sources": [
+            {
+              "sourceId": "src-mir-cardio-ref",
+              "locator": "§1 Cardiac Cycle",
+              "excerpt": "The S1 heart sound corresponds to closure of the mitral and tricuspid atrioventricular valves at the onset of ventricular systole, whereas the S2 heart sound corresponds to closure of the aortic and pulmonic semilunar valves at the onset of diastole."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-mir-frank-starling",
+      "canonicalKey": "cardiology.frank_starling_preload",
+      "slug": "frank-starling-preload",
+      "title": "Frank-Starling Law & Preload Hemodynamics",
+      "domain": "Medicine / MIR",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-mir-frank-starling",
+          "kind": "fact",
+          "statement": "Increased ventricular end-diastolic volume stretches myocardial sarcomeres, increasing stroke volume up to the physiological plateau via the Frank-Starling mechanism.",
+          "sources": [
+            {
+              "sourceId": "src-mir-cardio-ref",
+              "locator": "§1 Frank-Starling",
+              "excerpt": "Increased ventricular end-diastolic volume stretches myocardial sarcomeres, increasing stroke volume up to the physiological plateau via the Frank-Starling mechanism."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-mir-stemi-ecg",
+      "canonicalKey": "cardiology.stemi_ecg_reperfusion",
+      "slug": "stemi-ecg-reperfusion",
+      "title": "STEMI ECG Localization & Primary PCI Timing",
+      "domain": "Medicine / MIR",
+      "targetLevel": 5,
+      "propositions": [
+        {
+          "id": "prop-mir-stemi-pci",
+          "kind": "procedure",
+          "statement": "Primary percutaneous coronary intervention is preferred in STEMI when achievable within 120 minutes of first medical contact.",
+          "sources": [
+            {
+              "sourceId": "src-mir-cardio-ref",
+              "locator": "§2 Acute Coronary Syndromes",
+              "excerpt": "Primary percutaneous coronary intervention is the preferred reperfusion strategy in STEMI when achievable within 120 minutes of first medical contact."
+            }
+          ]
+        },
+        {
+          "id": "prop-mir-lad-anterior",
+          "kind": "reasoning_chain",
+          "statement": "ST-segment elevation in leads V1 through V4 localizes an anterior wall myocardial infarction caused by LAD coronary artery occlusion.",
+          "sources": [
+            {
+              "sourceId": "src-mir-cardio-ref",
+              "locator": "§2 ECG Localization",
+              "excerpt": "ST-segment elevation in leads V1 through V4 localizes an anterior wall myocardial infarction caused by occlusion of the left anterior descending (LAD) coronary artery."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-mir-hf-raas",
+      "canonicalKey": "cardiology.hf_raas_pharmacology",
+      "slug": "hf-raas-pharmacology",
+      "title": "Heart Failure & RAAS Pharmacology (GDMT)",
+      "domain": "Medicine / MIR",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-mir-nitro-preload",
+          "kind": "reasoning_chain",
+          "statement": "Venodilators such as nitroglycerin reduce venous return and LVEDP, relieving pulmonary edema without directly increasing contractility.",
+          "sources": [
+            {
+              "sourceId": "src-mir-cardio-ref",
+              "locator": "§3 Heart Failure",
+              "excerpt": "Venodilators such as nitroglycerin reduce venous return and left ventricular end-diastolic pressure, relieving pulmonary edema without directly increasing contractility."
+            }
+          ]
+        },
+        {
+          "id": "prop-mir-gdmt-quadruple",
+          "kind": "fact",
+          "statement": "HFrEF quadruple GDMT comprises an ARNI/ACEi, an evidence-based beta-blocker, an MRA, and an SGLT2 inhibitor.",
+          "sources": [
+            {
+              "sourceId": "src-mir-cardio-ref",
+              "locator": "§3 Heart Failure GDMT",
+              "excerpt": "In heart failure with reduced ejection fraction (HFrEF), quadruple guideline-directed medical therapy comprises an ARNI or ACE inhibitor, an evidence-based beta-blocker (bisoprolol, carvedilol, or metoprolol succinate), a mineralocorticoid receptor antagonist (spironolactone or eplerenone), and an SGLT2 inhibitor (dapagliflozin or empagliflozin)."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "fromConceptId": "concept-mir-frank-starling",
+      "toConceptId": "concept-mir-cardiac-cycle",
+      "relation": "requires",
+      "weight": 1.0
+    },
+    {
+      "fromConceptId": "concept-mir-hf-raas",
+      "toConceptId": "concept-mir-frank-starling",
+      "relation": "requires",
+      "weight": 1.0
+    }
+  ]
+}

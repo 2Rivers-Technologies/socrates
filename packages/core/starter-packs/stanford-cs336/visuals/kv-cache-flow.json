@@ -1,0 +1,100 @@
+{
+  "title": "Transformer Prefill & Autoregressive KV-Cache Flow",
+  "subtitle": "How Q/K/V projections populate and reuse the KV cache across decoding steps",
+  "nodes": [
+    {
+      "id": "prefill",
+      "label": "Prompt Prefill",
+      "x": 40,
+      "y": 90,
+      "width": 150,
+      "height": 54,
+      "group": "input",
+      "description": "Process all S prompt tokens in parallel through token embeddings."
+    },
+    {
+      "id": "qkv-proj",
+      "label": "Q / K / V Projections",
+      "x": 235,
+      "y": 90,
+      "width": 165,
+      "height": 54,
+      "group": "compute",
+      "description": "Linearly project hidden states into Queries, Keys, and Values."
+    },
+    {
+      "id": "scaled-attn",
+      "label": "Scaled Attention",
+      "x": 445,
+      "y": 90,
+      "width": 165,
+      "height": 54,
+      "group": "compute",
+      "description": "Compute softmax(QK^T / sqrt(d_k)) V."
+    },
+    {
+      "id": "kv-append",
+      "label": "KV Cache Append",
+      "x": 235,
+      "y": 210,
+      "width": 165,
+      "height": 54,
+      "group": "memory",
+      "description": "Store new K_t, V_t tensors in HBM to avoid recomputation."
+    },
+    {
+      "id": "decode-step",
+      "label": "Autoregressive Decode",
+      "x": 445,
+      "y": 210,
+      "width": 165,
+      "height": 54,
+      "group": "output",
+      "description": "Emit token t+1 and attend q_{t+1} against cached K_{1..t}, V_{1..t}."
+    }
+  ],
+  "edges": [
+    { "from": "prefill", "to": "qkv-proj", "label": "X [B, S, d]" },
+    { "from": "qkv-proj", "to": "scaled-attn", "label": "Q, K, V" },
+    { "from": "qkv-proj", "to": "kv-append", "label": "K_t, V_t" },
+    { "from": "kv-append", "to": "scaled-attn", "label": "Cached K, V" },
+    { "from": "scaled-attn", "to": "decode-step", "label": "next token" }
+  ],
+  "steps": [
+    {
+      "id": "step-prefill",
+      "title": "1. Prefill",
+      "caption": "During prefill, all S prompt tokens are processed in parallel (compute-bound GEMMs).",
+      "highlightNodeIds": ["prefill"],
+      "formula": "X in R^{B x S x d_model}"
+    },
+    {
+      "id": "step-qkv",
+      "title": "2. Q/K/V Projections",
+      "caption": "Each layer projects X into Query, Key, and Value heads (with n_kv_heads <= n_q_heads under GQA).",
+      "highlightNodeIds": ["qkv-proj"],
+      "formula": "Q = X W_Q,  K = X W_K,  V = X W_V"
+    },
+    {
+      "id": "step-attn",
+      "title": "3. Scaled Dot-Product Attention",
+      "caption": "Dot products are scaled by 1/sqrt(d_k) to prevent variance growth and softmax saturation.",
+      "highlightNodeIds": ["scaled-attn"],
+      "formula": "Attention(Q, K, V) = softmax(Q K^T / sqrt(d_k)) V"
+    },
+    {
+      "id": "step-kv-append",
+      "title": "4. KV Cache Append",
+      "caption": "Keys and Values are appended to the HBM KV cache instead of being recomputed on future steps.",
+      "highlightNodeIds": ["kv-append"],
+      "formula": "KV_bytes = 2 * n_layers * n_kv_heads * d_head * seq_len * B * bytes"
+    },
+    {
+      "id": "step-decode",
+      "title": "5. Autoregressive Decode",
+      "caption": "Each decode step projects only 1 new token and reads the full KV cache (memory-bandwidth bound).",
+      "highlightNodeIds": ["decode-step", "kv-append", "scaled-attn"],
+      "formula": "q_{t+1} attends to K_{1..t+1}, V_{1..t+1}"
+    }
+  ]
+}

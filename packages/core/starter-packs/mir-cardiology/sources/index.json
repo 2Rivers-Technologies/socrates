@@ -1,0 +1,10 @@
+{
+  "sources": [
+    {
+      "id": "src-mir-cardio-ref",
+      "kind": "official_key",
+      "title": "MIR Cardiology & Hemodynamics — MIT Clinical Reference Core",
+      "uriOrPath": "sources/refs/mir-cardio-reference.md"
+    }
+  ]
+}

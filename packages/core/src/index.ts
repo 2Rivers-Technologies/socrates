@@ -17,6 +17,7 @@ export {
   getCourseOverview,
   listCoursesWithStats,
   seedStarterCourses,
+  seedStarterCoursesFromPacks,
 } from './db/demo-seeder.js';
 
 export { CoreAlreadyRunningError, ProcessLock } from './daemon/process-lock.js';
@@ -27,7 +28,11 @@ export {
   type SecretsStatusResult,
 } from './daemon/secrets-store.js';
 
-export { SettingsStore, type CoreSettings } from './daemon/settings-store.js';
+export {
+  SettingsStore,
+  type CoreSettings,
+  type SlotOverrideEntry,
+} from './daemon/settings-store.js';
 
 export {
   CoreTransport,
@@ -35,10 +40,82 @@ export {
   validateSocketPath,
 } from './daemon/transport.js';
 
-export { CoreRpcRouter, type CoreRouterDeps } from './rpc/router.js';
+export { CoreRpcError, CoreRpcRouter, type CoreRouterDeps } from './rpc/router.js';
 
 export {
   startCoreDaemon,
   type CoreDaemonHandle,
   type StartCoreDaemonOptions,
 } from './daemon/server.js';
+
+export {
+  runCloudBackup,
+  type RunCloudBackupOptions,
+} from './backup/backup-service.js';
+
+export {
+  exportCoursePackage,
+  type ExportCourseResult,
+} from './courses/exporter.js';
+
+export {
+  assertShareableCoursePrivacy,
+  CourseManifestLessonSchema,
+  CourseManifestSchema,
+  CoursePackageValidationError,
+  FORBIDDEN_PRIVATE_PATTERNS,
+  installCoursePackage,
+  listCourseLessons,
+  parseLessonMarkdown,
+  PrivacyBoundaryViolationError,
+  readCourseLesson,
+  type CourseManifest,
+  type InstallCourseResult,
+} from './courses/package-loader.js';
+
+export {
+  applyStagedMasteryProposal,
+  computeExamHorizonPriority,
+  getDueReviewQueue,
+  submitFsrsReview,
+  type ApplyStagedMasteryResult,
+  type CardPriorityInput,
+  type ExamTargetInput,
+  type GetDueQueueOptions,
+  type StagedMasteryProposal,
+  type SubmitFsrsReviewInput,
+  type SubmitFsrsReviewResult,
+} from './fsrs/scheduler.js';
+
+export {
+  containsEllipsisConcatenation,
+  normalizeForGrounding,
+  verifyExcerptAgainstSource,
+  verifyMultipleSpans,
+  type MultiSpanVerifyResult,
+  type SpanVerificationInput,
+  type SpanVerificationItem,
+} from './grounding/verifier.js';
+
+export {
+  importAnkiDeck,
+  type AnkiNoteInput,
+  type ImportAnkiDeckInput,
+  type ImportAnkiDeckResult,
+} from './importers/anki-importer.js';
+
+export {
+  importMirJsonl,
+  type ImportMirJsonlInput,
+  type ImportMirJsonlResult,
+} from './importers/mir-jsonl-importer.js';
+
+export {
+  extractHeadingAnchors,
+  ingestTextSource,
+  type HeadingAnchor,
+  type IngestTextSourceInput,
+  type IngestTextSourceResult,
+} from './importers/text-source-importer.js';
+
+export { LocalMcpServer, type McpServerOptions } from './mcp/mcp-server.js';
