@@ -157,4 +157,25 @@ describe('VaultService (Carbon #7)', () => {
     });
     expect(reloaded.getUnlockedSecretsForCore()).toEqual({ gemini: secretValue });
   });
+
+  it('supports macOS Keychain when getSelectedStorageBackend is undefined (Linux-only API)', () => {
+    const dataDir = makeTempDir();
+    const adapter: SafeStorageAdapter = {
+      isEncryptionAvailable: () => true,
+      encryptString: (plain) => Buffer.from(`mac-kc:${plain}`, 'utf8'),
+      decryptString: (buf) => buf.toString('utf8').replace(/^mac-kc:/, ''),
+    };
+
+    const vault = new VaultService({
+      dataDir,
+      safeStorage: adapter,
+      argon2Params: FAST_ARGON2,
+      platform: 'darwin',
+    });
+    const status = vault.getStatus();
+    expect(status.mode).toBe('os_keychain');
+    expect(status.backend).toBe('keychain');
+    expect(status.rejectedBasicText).toBe(false);
+    expect(status.unlocked).toBe(true);
+  });
 });

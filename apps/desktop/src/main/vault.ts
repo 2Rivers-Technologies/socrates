@@ -11,7 +11,8 @@ import {
 
 export interface SafeStorageAdapter {
   isEncryptionAvailable(): boolean;
-  getSelectedStorageBackend(): string;
+  /** Linux-only in Electron; undefined on macOS (Keychain) and Windows (DPAPI). */
+  getSelectedStorageBackend?: () => string;
   encryptString(plainText: string): Buffer;
   decryptString(encrypted: Buffer): string;
 }
@@ -70,6 +71,7 @@ export interface VaultServiceOptions {
   dataDir: string;
   safeStorage: SafeStorageAdapter;
   argon2Params?: Argon2Params;
+  platform?: NodeJS.Platform;
 }
 
 function atomicWriteFile0600(targetPath: string, data: Buffer | string): void {
@@ -115,8 +117,16 @@ export class VaultService {
     this.argon2Params = options.argon2Params ?? DEFAULT_ARGON2_PARAMS;
     this.activeParams = this.argon2Params;
 
+    const platform = options.platform ?? process.platform;
     const available = this.safeStorage.isEncryptionAvailable();
-    const rawBackend = this.safeStorage.getSelectedStorageBackend();
+    const rawBackend =
+      typeof this.safeStorage.getSelectedStorageBackend === 'function'
+        ? this.safeStorage.getSelectedStorageBackend()
+        : available && platform === 'darwin'
+          ? 'keychain'
+          : available && platform === 'win32'
+            ? 'dpapi'
+            : 'unknown';
     this.backend = rawBackend || 'unknown';
     this.rejectedBasicText = this.backend === 'basic_text';
 
