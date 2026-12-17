@@ -1,0 +1,9 @@
+{
+  "name": "@socrates/core",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test:schema": "bash tests/verify-schema.sh"
+  }
+}
