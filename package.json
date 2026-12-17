@@ -10,7 +10,19 @@
   ],
   "scripts": {
     "verify:schema": "bash packages/core/tests/verify-schema.sh",
-    "test": "npm run verify:schema"
+    "build:contracts": "npm --workspace @socrates/contracts run build",
+    "build:core": "npm --workspace @socrates/core run build",
+    "build:desktop": "npm --workspace @socrates/desktop run build",
+    "build": "npm run build:contracts && npm run build:core && npm run build:desktop",
+    "typecheck": "npm run build:contracts && npm --workspace @socrates/core run typecheck && npm --workspace @socrates/desktop run typecheck",
+    "test:unit": "vitest run",
+    "test:smoke": "node apps/desktop/scripts/smoke-test.mjs",
+    "test": "npm run verify:schema && npm run build:contracts && npm run build:core && npm run test:unit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22.0.0"

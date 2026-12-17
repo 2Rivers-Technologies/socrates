@@ -122,3 +122,5 @@ export interface VisualizerPluginToHost {
     labelsVisible?: boolean;
   };
 }
+
+export * from './ipc.js';
