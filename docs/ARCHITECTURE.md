@@ -166,6 +166,12 @@ Deterministic TypeScript state machines enforcing strict Zod JSON turn schemas:
 - **One-Click "Review / Strengthen":** Pure `ts-fsrs` stability + read-time `exam_targets` horizon priority scorer + endless adaptive stream (`Adaptive MCQ/Thinking Field` ↔ `Strict Socratic` ↔ `M2 Live Voice`). Works 100% offline on verified `question_bank`.
 - **Riddled Margin Engine:** Standalone blank-page notes AND inline highlight-to-ask on lessons (never mutates user prose). Resilient fuzzy re-anchoring + **`Orphaned Notes` drawer** on lesson updates. `Think With You` gated by `>= 120` net-new chars, `60s` cooldown, and hourly token cap.
 - **Post-Session Graph Extractor (M2):** Requires **verbatim unprompted-recall quotes** from the learner and stages mastery proposals into `pending_sync_queue` (`awaiting_user_approval`) for 1-click confirmation—zero inflated mastery from polite `"makes sense"`.
+- **Cognitive-Science Heuristics (*Learning How to Learn* Delta — Baked into State Machines):**
+  1. **Sleep-Gated Mastery & Overlearning Cap (M1):** Cap same-session mastery gains after initial pass; block promotion to levels `4–5` until a post-sleep (`>= 12h` / next-day) unprompted recall succeeds.
+  2. **Einstellung Escape & Park-and-Return (M1):** On `consecutive_misses >= 2`, halt linear hint ladders — force a contrasting metaphor/method switch or 1-click **Park & Return** (saves attempt log to resurface fresh next session after diffuse consolidation).
+  3. **Cover-Up Recall & "Setup-Only" Mode (M1):** Optionally hide MCQ distractors until an unaided prediction/Thinking Field is submitted (kills recognition illusions); discount hinted answers; add a quantitative **Setup-Only** drill grading knowns, unknowns, and governing equation without repetitive algebra.
+  4. **Knowledge-Collapse Protection (M1):** Treat sudden dips on mastered nodes (levels `3–5`) during new-material integration as restructuring rather than total forgetting — re-anchor via prerequisite edges with gentler stability recovery instead of resetting to `0`.
+  5. **Metaphor Breakdown Check (M2):** Every AI- or learner-generated analogy in Teach / Live Voice must explicitly state **where the metaphor breaks down** against the true mechanism.
 
 ---
 
