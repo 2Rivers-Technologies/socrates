@@ -187,18 +187,19 @@ async function runSmokeCheck(win: BrowserWindow): Promise<void> {
   try {
     const result = await win.webContents.executeJavaScript(`
       (async () => {
-        const waitFor = async (predicate, timeoutMs = 10000) => {
+        const waitFor = async (label, predicate, timeoutMs = 10000) => {
           const start = Date.now();
           while (Date.now() - start < timeoutMs) {
             const val = predicate();
             if (val) return val;
             await new Promise((r) => setTimeout(r, 50));
           }
-          throw new Error('Timed out waiting for condition');
+          const snippet = (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 500);
+          throw new Error('Timed out waiting for [' + label + ']. DOM: ' + snippet);
         };
 
         // 1. Wait for onboarding wizard CTA
-        const startBtn = await waitFor(() =>
+        const startBtn = await waitFor('onboarding-cta', () =>
           Array.from(document.querySelectorAll('button')).find((b) =>
             b.textContent && b.textContent.includes('Start Offline Now (0 Keys)')
           )
@@ -225,7 +226,7 @@ async function runSmokeCheck(win: BrowserWindow): Promise<void> {
         startBtn.click();
 
         // 3. Wait for Dashboard shell with multi-tab strip and Course Cards
-        await waitFor(() => {
+        await waitFor('dashboard', () => {
           const text = document.body.innerText || '';
           return (
             text.includes('Dashboard') &&
@@ -234,17 +235,55 @@ async function runSmokeCheck(win: BrowserWindow): Promise<void> {
           );
         });
 
-        // 4. Open a course workspace tab via Continue Learning
-        const continueBtn = await waitFor(() =>
+        // 4. Open a course workspace tab via Continue Learning -> Lesson Workspace
+        const continueBtn = await waitFor('continue-btn', () =>
           Array.from(document.querySelectorAll('button')).find((b) =>
             b.textContent && b.textContent.includes('Continue Learning')
           )
         );
         continueBtn.click();
 
-        await waitFor(() => {
+        await waitFor('lesson-workspace-and-visualizer', () => {
           const text = document.body.innerText || '';
-          return text.includes('Verified propositions') || text.includes('Concepts');
+          return text.includes('TREE') && document.querySelector('iframe[sandbox="allow-scripts"]');
+        });
+
+        // 5. Return to Dashboard -> Review / Strengthen -> reveal due card & submit FSRS rating
+        const dashboardBtn = await waitFor('dashboard-tab-btn', () =>
+          Array.from(document.querySelectorAll('button')).find((b) =>
+            b.textContent && b.textContent.trim() === 'Dashboard'
+          )
+        );
+        dashboardBtn.click();
+
+        await waitFor('dashboard-returned', () =>
+          (document.body.innerText || '').includes('Your Courses')
+        );
+
+        const reviewBtn = await waitFor('review-btn', () =>
+          Array.from(document.querySelectorAll('button')).find((b) =>
+            b.textContent && b.textContent.trim() === 'Review / Strengthen'
+          )
+        );
+        reviewBtn.click();
+
+        const revealBtn = await waitFor('reveal-btn', () =>
+          Array.from(document.querySelectorAll('button')).find((b) =>
+            b.textContent && b.textContent.includes('Reveal Options / Answer')
+          )
+        );
+        revealBtn.click();
+
+        const goodBtn = await waitFor('good-rating-btn', () =>
+          Array.from(document.querySelectorAll('button')).find((b) =>
+            b.textContent && b.textContent.includes('3 · Good')
+          )
+        );
+        goodBtn.click();
+
+        await waitFor('next-review-feedback', () => {
+          const text = document.body.innerText || '';
+          return text.includes('Next review in');
         });
 
         return {
@@ -255,6 +294,8 @@ async function runSmokeCheck(win: BrowserWindow): Promise<void> {
           forbiddenBlocked,
           renderedDashboard: true,
           openedCourseTab: true,
+          verifiedSandboxedVisualizer: true,
+          submittedFsrsReview: true,
         };
       })()
     `);

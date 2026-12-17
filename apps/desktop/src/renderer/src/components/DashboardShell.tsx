@@ -1,39 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   BookOpen,
   Calendar,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Cpu,
-  Database,
-  KeyRound,
+  CloudUpload,
+  FileText,
   LayoutDashboard,
-  Lock,
   Plus,
   RefreshCw,
   Settings,
-  ShieldCheck,
   Sparkles,
   WifiOff,
   X,
 } from 'lucide-react';
-import type {
-  CourseCardSummary,
-  CoreRpcResult,
-  ProviderId,
-  VaultStatus,
-} from '@socrates/contracts';
+import type { CourseCardSummary, VaultStatus } from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
 import type { SocratesDesktopApi } from '../types/global';
+import { ImporterBackupModal } from './ImporterBackupModal';
+import { LessonWorkspace } from './LessonWorkspace';
+import { ReviewStrengthenView } from './ReviewStrengthenView';
+import { RiddledNotesView } from './RiddledNotesView';
+import { SettingsPanel } from './SettingsPanel';
+import { StudySessionView } from './StudySessionView';
 
-export type WorkspaceTabMode = 'learn' | 'review';
+export type WorkspaceTabKind = 'learn' | 'review' | 'study' | 'notes';
 
 export interface WorkspaceTab {
   id: string;
-  courseId: string;
+  kind: WorkspaceTabKind;
   title: string;
-  mode: WorkspaceTabMode;
+  courseId?: string;
+  conceptId?: string;
+  studyMode?: 'alvar_learn' | 'socratic_exam';
 }
 
 export interface DashboardShellProps {
@@ -46,16 +43,6 @@ export interface DashboardShellProps {
   vaultStatus: VaultStatus | null;
   onVaultStatusChange: (status: VaultStatus) => void;
 }
-
-type CourseOverviewData = CoreRpcResult<'courses.getOverview'>;
-
-const PROVIDER_LABELS: Record<ProviderId, string> = {
-  opencode_go: 'OpenCode Go',
-  openrouter: 'OpenRouter',
-  gemini: 'Google Gemini',
-  anthropic: 'Anthropic',
-  openai_compatible: 'OpenAI-Compatible / Ollama',
-};
 
 export const DashboardShell: React.FC<DashboardShellProps> = ({
   coreClient,
@@ -72,41 +59,52 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>('dashboard');
   const [showSettings, setShowSettings] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
-
-  // Course overview cache for open workspace tabs
-  const [overviews, setOverviews] = useState<Record<string, CourseOverviewData>>({});
-  const [loadingCourseId, setLoadingCourseId] = useState<string | null>(null);
-  const [overviewError, setOverviewError] = useState<string | null>(null);
-
-  // Settings key form state
-  const [selectedProvider, setSelectedProvider] = useState<ProviderId>('opencode_go');
-  const [passphraseInput, setPassphraseInput] = useState('');
-  const [apiKeyInput, setApiKeyInput] = useState('');
-  const [settingsError, setSettingsError] = useState<string | null>(null);
-  const [savingSettings, setSavingSettings] = useState(false);
 
   const hasAnyKey = (vaultStatus?.configuredProviders.length ?? 0) > 0;
 
-  const openCourseTab = (course: CourseCardSummary, mode: WorkspaceTabMode): void => {
-    const tabId = `${course.id}:${mode}`;
+  const openOrFocusTab = (tab: WorkspaceTab): void => {
     setTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) {
+      if (prev.some((t) => t.id === tab.id)) {
         return prev;
       }
-      return [
-        ...prev,
-        {
-          id: tabId,
-          courseId: course.id,
-          title: course.title,
-          mode,
-        },
-      ];
+      return [...prev, tab];
     });
-    setActiveTabId(tabId);
+    setActiveTabId(tab.id);
     setShowSettings(false);
+  };
+
+  const openCourseTab = (course: CourseCardSummary, kind: 'learn' | 'review'): void => {
+    openOrFocusTab({
+      id: `${course.id}:${kind}`,
+      kind,
+      courseId: course.id,
+      title: course.title,
+    });
+  };
+
+  const openStudyTab = (
+    course: CourseCardSummary,
+    mode: 'alvar_learn' | 'socratic_exam',
+    conceptId?: string,
+  ): void => {
+    openOrFocusTab({
+      id: `${course.id}:study:${mode}`,
+      kind: 'study',
+      courseId: course.id,
+      conceptId,
+      studyMode: mode,
+      title: `${course.title} (${mode === 'socratic_exam' ? 'Socratic' : 'Alvar'})`,
+    });
+  };
+
+  const openNotesTab = (): void => {
+    openOrFocusTab({
+      id: 'riddled-notes',
+      kind: 'notes',
+      title: 'Riddled Notes',
+    });
   };
 
   const closeTab = (tabId: string, e: React.MouseEvent): void => {
@@ -124,6 +122,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     }
   };
 
+  const refreshCourses = async (): Promise<void> => {
+    const res = await coreClient.call('courses.list', {});
+    setCourses(res.courses);
+    setTotalDueCards(res.totalDueCards);
+  };
+
   const handleSeedDemo = async (): Promise<void> => {
     setSeedingDemo(true);
     try {
@@ -138,79 +142,18 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
   const activeWorkspaceTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
-  useEffect(() => {
-    if (!activeWorkspaceTab) return;
-    const courseId = activeWorkspaceTab.courseId;
-    if (overviews[courseId]) return;
-
-    let cancelled = false;
-    setLoadingCourseId(courseId);
-    setOverviewError(null);
-
-    coreClient
-      .call('courses.getOverview', { courseId })
-      .then((data) => {
-        if (!cancelled) {
-          setOverviews((prev) => ({ ...prev, [courseId]: data }));
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setOverviewError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingCourseId(null);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeWorkspaceTab, coreClient, overviews]);
-
-  const handleSaveProviderKey = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
-    if (!desktopApi) return;
-    setSettingsError(null);
-    setSavingSettings(true);
-    try {
-      if (vaultStatus && !vaultStatus.unlocked) {
-        const nextStatus = vaultStatus.hasPassphraseVault
-          ? await desktopApi.unlockPassphraseVault(passphraseInput)
-          : await desktopApi.createPassphraseVault(passphraseInput);
-        onVaultStatusChange(nextStatus);
-        setPassphraseInput('');
-      }
-      if (apiKeyInput.trim().length > 0) {
-        const updated = await desktopApi.saveProviderKey(selectedProvider, apiKeyInput.trim());
-        onVaultStatusChange(updated);
-        setApiKeyInput('');
-      }
-    } catch (err) {
-      setSettingsError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingSettings(false);
-    }
-  };
-
-  const handleClearKey = async (providerId: ProviderId): Promise<void> => {
-    if (!desktopApi) return;
-    setSettingsError(null);
-    try {
-      const updated = await desktopApi.clearProviderKey(providerId);
-      onVaultStatusChange(updated);
-    } catch (err) {
-      setSettingsError(err instanceof Error ? err.message : String(err));
-    }
+  const badgeForTab = (tab: WorkspaceTab): string => {
+    if (tab.kind === 'learn') return 'Learn';
+    if (tab.kind === 'review') return 'Review';
+    if (tab.kind === 'study') return tab.studyMode === 'socratic_exam' ? 'Exam' : 'Alvar';
+    return 'Notes';
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBFBFD] text-[#1D1D1F]">
       {/* Top Multi-Tab Strip & Status Pills */}
       <header className="sticky top-0 z-20 border-b border-black/[0.07] bg-white/85 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl px-5 h-13 flex items-center justify-between gap-4">
+        <div className="mx-auto max-w-[1440px] px-5 h-13 flex items-center justify-between gap-4">
           {/* Tab Strip */}
           <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar py-1">
             <button
@@ -219,7 +162,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 setActiveTabId('dashboard');
                 setShowSettings(false);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
                 activeTabId === 'dashboard' && !showSettings
                   ? 'bg-[#1D1D1F] text-white'
                   : 'text-[#6E6E73] hover:bg-black/[0.04] hover:text-[#1D1D1F]'
@@ -258,7 +201,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                       isActive ? 'bg-white/20 text-white' : 'bg-black/[0.06] text-[#6E6E73]'
                     }`}
                   >
-                    {tab.mode === 'learn' ? 'Learn' : 'Review'}
+                    {badgeForTab(tab)}
                   </span>
                   <button
                     type="button"
@@ -280,22 +223,44 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 title="Open course tab"
                 aria-label="Open new tab"
                 onClick={handleQuickOpenTab}
-                className="inline-flex items-center justify-center rounded-lg p-1.5 text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F] transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center rounded-lg p-1.5 text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F] transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
             )}
           </nav>
 
-          {/* Header Status Pills */}
+          {/* Header Actions & Status Pills */}
           <div className="flex items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-black/[0.045] px-2.5 py-1 text-[11px] font-medium text-[#424245]">
               <RefreshCw className="h-3 w-3 text-[#0071E3]" />
               <span>{totalDueCards} due</span>
             </span>
 
+            <button
+              type="button"
+              onClick={openNotesTab}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                activeTabId === 'riddled-notes' && !showSettings
+                  ? 'bg-[#1D1D1F] text-white'
+                  : 'text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>+ Notes</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F] transition-colors cursor-pointer"
+            >
+              <CloudUpload className="h-3.5 w-3.5" />
+              <span>Import / Backup</span>
+            </button>
+
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
                 hasAnyKey
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
                   : 'bg-black/[0.045] text-[#6E6E73]'
@@ -331,279 +296,52 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 mx-auto w-full max-w-6xl px-5 py-8">
+      <main className="flex-1 mx-auto w-full max-w-[1440px] px-5 py-8">
         {showSettings ? (
-          <div className="max-w-2xl mx-auto space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-                <p className="text-sm text-[#6E6E73]">
-                  Local security, AI provider keys, and system diagnostics.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#6E6E73] hover:bg-black/[0.05]"
-              >
-                Done
-              </button>
-            </div>
-
-            {/* Vault Security Status */}
-            <div className="apple-card rounded-2xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-[#0071E3]" />
-                  <h2 className="text-sm font-semibold">Key Vault Security</h2>
-                </div>
-                <span className="rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-[#424245]">
-                  {vaultStatus?.mode === 'os_keychain'
-                    ? `OS Keychain (${vaultStatus.backend})`
-                    : 'Argon2id + AES-256-GCM Vault'}
-                </span>
-              </div>
-
-              {vaultStatus?.rejectedBasicText && (
-                <div className="rounded-xl border border-amber-500/25 bg-amber-50/70 p-3 text-xs text-amber-950 flex items-start gap-2">
-                  <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0 mt-0.5" />
-                  <span>
-                    Chromium&apos;s plaintext <code>basic_text</code> backend was automatically
-                    rejected. Keys are protected by your local Argon2id + AES-256-GCM vault.
-                  </span>
-                </div>
-              )}
-
-              {/* Configured Keys */}
-              {vaultStatus && vaultStatus.configuredProviders.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-[#6E6E73]">Configured Providers</div>
-                  <div className="flex flex-wrap gap-2">
-                    {vaultStatus.configuredProviders.map((pid) => (
-                      <div
-                        key={pid}
-                        className="inline-flex items-center gap-2 rounded-xl border border-black/[0.08] bg-[#FBFBFD] px-3 py-1.5 text-xs"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                        <span className="font-medium">{PROVIDER_LABELS[pid] ?? pid}</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleClearKey(pid)}
-                          className="text-[#86868B] hover:text-red-600 ml-1"
-                          title="Remove key"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* 1-Key Setup Form */}
-              <form onSubmit={handleSaveProviderKey} className="space-y-3 pt-2 border-t border-black/[0.06]">
-                <div className="flex items-center gap-2 text-xs font-medium text-[#1D1D1F]">
-                  <KeyRound className="h-3.5 w-3.5 text-[#6E6E73]" />
-                  <span>Add or Update API Key</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <select
-                    value={selectedProvider}
-                    onChange={(e) => setSelectedProvider(e.target.value as ProviderId)}
-                    className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-sm focus:border-[#0071E3] focus:outline-none"
-                  >
-                    {(Object.keys(PROVIDER_LABELS) as ProviderId[]).map((pid) => (
-                      <option key={pid} value={pid}>
-                        {PROVIDER_LABELS[pid]}
-                      </option>
-                    ))}
-                  </select>
-
-                  <input
-                    type="password"
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder="Paste API key"
-                    className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-sm focus:border-[#0071E3] focus:outline-none"
-                  />
-                </div>
-
-                {vaultStatus && !vaultStatus.unlocked && (
-                  <input
-                    type="password"
-                    value={passphraseInput}
-                    onChange={(e) => setPassphraseInput(e.target.value)}
-                    placeholder={
-                      vaultStatus.hasPassphraseVault
-                        ? 'Enter vault passphrase to unlock'
-                        : 'Create vault passphrase (min 8 chars)'
-                    }
-                    className="w-full rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-sm focus:border-[#0071E3] focus:outline-none"
-                    required
-                  />
-                )}
-
-                {settingsError && (
-                  <p className="text-xs text-red-600 font-medium">{settingsError}</p>
-                )}
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingSettings || (!apiKeyInput.trim() && !passphraseInput.trim())}
-                    className="rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-medium text-white hover:bg-[#0077ED] disabled:opacity-40"
-                  >
-                    {savingSettings ? 'Saving...' : 'Save to Vault'}
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            {/* Collapsed Advanced Section */}
-            <div className="apple-card rounded-2xl overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((prev) => !prev)}
-                className="w-full flex items-center justify-between px-6 py-4 text-left hover:bg-black/[0.015]"
-              >
-                <span className="text-sm font-medium text-[#1D1D1F]">Advanced</span>
-                {showAdvanced ? (
-                  <ChevronDown className="h-4 w-4 text-[#6E6E73]" />
-                ) : (
-                  <ChevronRight className="h-4 w-4 text-[#6E6E73]" />
-                )}
-              </button>
-
-              {showAdvanced && (
-                <div className="border-t border-black/[0.06] px-6 py-4 space-y-3 text-xs text-[#424245]">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-[#6E6E73]">
-                      <Cpu className="h-3.5 w-3.5" />
-                      Core Engine PID
-                    </span>
-                    <span className="font-mono">{enginePid}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-[#6E6E73]">
-                      <Database className="h-3.5 w-3.5" />
-                      Applied SQLite Migrations
-                    </span>
-                    <span className="font-mono">
-                      {appliedMigrations.length > 0 ? appliedMigrations.join(', ') : 'none'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-[#6E6E73]">
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      Hard Privacy Boundary
-                    </span>
-                    <span className="text-emerald-700 font-medium">
-                      Enforced (private/ isolated from courses/)
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+          <SettingsPanel
+            coreClient={coreClient}
+            desktopApi={desktopApi}
+            vaultStatus={vaultStatus}
+            onVaultStatusChange={onVaultStatusChange}
+            appliedMigrations={appliedMigrations}
+            enginePid={enginePid}
+            onClose={() => setShowSettings(false)}
+          />
         ) : activeWorkspaceTab ? (
-          /* Course / Review Workspace Tab */
-          <div className="space-y-6">
-            {loadingCourseId === activeWorkspaceTab.courseId ? (
-              <div className="apple-card rounded-2xl p-10 text-center text-sm text-[#6E6E73]">
-                Loading course workspace...
-              </div>
-            ) : overviewError ? (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
-                {overviewError}
-              </div>
-            ) : overviews[activeWorkspaceTab.courseId] ? (
-              (() => {
-                const ov = overviews[activeWorkspaceTab.courseId];
-                return (
-                  <div className="space-y-6">
-                    <div className="apple-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                      <div className="space-y-1">
-                        <div className="inline-flex items-center gap-2">
-                          <span className="rounded-full bg-[#0071E3]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#0071E3]">
-                            {activeWorkspaceTab.mode === 'learn'
-                              ? 'Continue Learning'
-                              : 'Review / Strengthen'}
-                          </span>
-                          <span className="text-xs text-[#6E6E73]">{ov.course.domain}</span>
-                        </div>
-                        <h1 className="text-2xl font-semibold tracking-tight">{ov.course.title}</h1>
-                      </div>
-
-                      <div className="flex items-center gap-4 text-xs text-[#6E6E73]">
-                        <div>
-                          <span className="font-semibold text-[#1D1D1F]">
-                            {ov.verifiedPropositionsCount}
-                          </span>{' '}
-                          verified propositions
-                        </div>
-                        <div>
-                          <span className="font-semibold text-[#1D1D1F]">
-                            {ov.verifiedQuestionsCount}
-                          </span>{' '}
-                          verified questions
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="apple-card rounded-2xl divide-y divide-black/[0.06]">
-                      <div className="px-6 py-4 flex items-center justify-between">
-                        <h2 className="text-sm font-semibold">Knowledge Graph Concepts</h2>
-                        <span className="text-xs text-[#6E6E73]">
-                          {ov.concepts.length} concepts
-                        </span>
-                      </div>
-
-                      {ov.concepts.map((concept) => (
-                        <div
-                          key={concept.id}
-                          className="px-6 py-4 flex items-center justify-between gap-4"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium text-[#1D1D1F] truncate">
-                              {concept.title}
-                            </div>
-                            <div className="text-xs text-[#6E6E73]">{concept.domain}</div>
-                          </div>
-
-                          <div className="flex items-center gap-4 shrink-0">
-                            {concept.dueCardCount > 0 && (
-                              <span className="rounded-full bg-[#0071E3]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#0071E3]">
-                                {concept.dueCardCount} due
-                              </span>
-                            )}
-                            <div
-                              className="flex items-center gap-1"
-                              title={`Mastery ${concept.masteryLevel}/5`}
-                            >
-                              {[0, 1, 2, 3, 4].map((dot) => (
-                                <span
-                                  key={dot}
-                                  className={`h-2 w-2 rounded-full ${
-                                    dot < concept.masteryLevel
-                                      ? 'bg-[#0071E3]'
-                                      : 'bg-black/[0.1]'
-                                  }`}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()
-            ) : null}
-          </div>
+          activeWorkspaceTab.kind === 'notes' ? (
+            <RiddledNotesView coreClient={coreClient} />
+          ) : activeWorkspaceTab.kind === 'review' ? (
+            <ReviewStrengthenView
+              coreClient={coreClient}
+              courseId={activeWorkspaceTab.courseId}
+              courseTitle={activeWorkspaceTab.title}
+            />
+          ) : activeWorkspaceTab.kind === 'study' ? (
+            <StudySessionView
+              coreClient={coreClient}
+              courseId={activeWorkspaceTab.courseId}
+              conceptId={activeWorkspaceTab.conceptId}
+              initialMode={activeWorkspaceTab.studyMode ?? 'alvar_learn'}
+              courseTitle={activeWorkspaceTab.title}
+            />
+          ) : (
+            (() => {
+              const course =
+                courses.find((c) => c.id === activeWorkspaceTab.courseId) ?? courses[0];
+              if (!course) return null;
+              return (
+                <LessonWorkspace
+                  coreClient={coreClient}
+                  course={course}
+                  onLaunchStudy={(mode, conceptId) => openStudyTab(course, mode, conceptId)}
+                  onLaunchReview={() => openCourseTab(course, 'review')}
+                />
+              );
+            })()
+          )
         ) : (
           /* Screen 1 Dashboard */
-          <div className="space-y-6">
+          <div className="max-w-6xl mx-auto space-y-6">
             <div className="flex items-end justify-between">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Your Courses</h1>
@@ -712,6 +450,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           </div>
         )}
       </main>
+
+      {showImportModal && (
+        <ImporterBackupModal
+          coreClient={coreClient}
+          courses={courses}
+          onClose={() => setShowImportModal(false)}
+          onCoursesUpdated={refreshCourses}
+        />
+      )}
     </div>
   );
 };
