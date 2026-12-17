@@ -1,53 +1,63 @@
-# Next Session Handoff — Socrates (Coding Session 2)
+# Next Session Handoff — Socrates (M1 Playable Alpha Complete → M2 / Live Testing)
 
-**Date:** 2026-12-17 · **Status:** **M1 Slice 1 COMPLETE & VERIFIED** (Core Engine daemon + Electron Shell + Vault + `MessageChannelMain` + Onboarding/Dashboard + live headless Electron vertical smoke test all green).
-
----
-
-## Where We Stopped (M1 Slice 1 Landed)
-
-- **Monorepo & Contracts (`@socrates/contracts`):**
-  - Workspace dependencies wired (`typescript`, `zod`, `better-sqlite3`, `ts-fsrs`, `electron`, `electron-vite`, `react`, `tailwindcss`, `vitest`, `@noble/hashes`, `lucide-react`).
-  - Typed Zod IPC/RPC schemas in `packages/contracts/src/ipc.ts` with explicit `PRIVILEGED_MAIN_ONLY_METHODS` vs `RENDERER_ALLOWED_METHODS`.
-- **Core Engine Daemon (`@socrates/core`):**
-  - SQLite migration runner (`src/db/migrator.ts`) applying `0001_init.sql` with `WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = NORMAL`, and SHA-256 checksum drift detection.
-  - `SingleWriterQueue` (`src/db/writer-queue.ts`) serializing all writes FIFO and hard-rejecting `async` callbacks (`ASYNC_TRANSACTION_FORBIDDEN`, Carbon #8).
-  - Boot crash-lease recovery (`src/db/crash-recovery.ts`) resetting stuck `pending_sync_queue` (`processing`), stuck `course_build_jobs` (`running`), and orphan `courses/.staging-*` dirs (Carbon #9).
-  - Kernel-enforced `ProcessLock` (`src/daemon/process-lock.ts`) with `SIGKILL` recovery + in-process guard, `<80`-byte UDS (`<tmpdir>/la-<uid>/c.sock`, `0o700` dir, `0o600` socket) / Windows Named Pipe NDJSON server (`src/daemon/transport.ts`), RAM-only `SecretsStore` (snapshot-sync on `secrets.inject`, redacted inspection), and stdin pipe-EOF clean shutdown (`src/daemon/main.ts`) (Carbon #10).
-  - Source-grounded starter pack seeder (`mir-cardiology`, `stanford-cs336`) obeying all `0001_init.sql` grounding triggers and `ts-fsrs` initialization (`src/db/demo-seeder.ts`).
-- **Thin Electron Shell (`@socrates/desktop`):**
-  - Hardened Main process (`app.requestSingleInstanceLock()`, `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, GPU `child-process-gone` recovery, zero `better-sqlite3` anywhere in `apps/desktop`).
-  - `VaultService` (`src/main/vault.ts`) checking `safeStorage.getSelectedStorageBackend()`, hard-rejecting `'basic_text'` (Linux/Hyprland `"peanuts"` fallback), and falling back to Argon2id + AES-256-GCM (`private/secrets.vault.enc`, `0o600`).
-  - Main-terminated UDS client (`src/main/uds-client.ts`), clean-env `CoreSupervisor` (`src/main/core-supervisor.ts`), and `MessageChannelMain` zero-copy bridge (`src/main/bridge.ts` + CJS sandboxed `src/preload/index.ts`) blocking privileged methods from Renderer (Carbon #4).
-  - Apple-simple React 19 + Tailwind CSS v4 UI: deterministic zero-key Onboarding Wizard + Main Dashboard shell (multi-tab strip, Course Cards with `Continue Learning` & `Review / Strengthen`, live SQLite course overview tab, and Settings w/ Vault status & collapsed `Advanced` diagnostics).
-- **Verification (All Passing):**
-  - `npm run typecheck` — 0 errors
-  - `npm run build` — `@socrates/contracts`, `@socrates/core`, `@socrates/desktop` built cleanly
-  - `npm test` — `verify-schema.sh` (all SQLite triggers) + 4 Vitest suites (11/11 tests)
-  - `npm run test:smoke` — live Electron 45 vertical smoke test (`apps/desktop/scripts/smoke-test.mjs`): boots Electron → spawns Core Engine → applies `0001_init.sql` → verifies `MessageChannelMain` round-trip & `FORBIDDEN_METHOD` enforcement → completes 0-key onboarding → renders Dashboard + opens Course Tab → cleanly exits & unlinks socket.
+**Date:** 2026-12-17 · **Status:** **MILESTONE 1 (PLAYABLE ALPHA — SLICES 1–4) COMPLETE & VERIFIED END-TO-END.**
 
 ---
 
-## Exact Starting Order for Session 2
+## What Is Built & Ready to Run Right Now
 
-1. **Optional Parallel Pre-Code Gate (1 Evening — recommended before locking default prompts/models):**
-   Run the empirical model bake-off comparing **DeepSeek V4.1 Flash**, **DeepSeek V4 Pro**, **Gemini 4 Neon**, and **Claude Opus 5.5** on 1 real MIR Cardiology chapter + 1 Stanford CS336 lecture (Course Compilation + Lesson Generation + Blind-Verified MCQs) to lock data-backed defaults and 🟢/🟠/🔴 burn ratings.
-2. **M1 Slice 2 — Grounding Gate, Course Package Loader, FSRS & Backups (NEXT):**
-   - Implement multi-span normalized excerpt verifier in `packages/core` (Carbon #7: 1 contiguous span per `proposition_sources` row, no `"..."`, Unicode `NFKC` + linebreak de-hyphenation `/\p{L}-\s*\n\s*\p{L}/u` + token n-gram containment fallback for CS336 math & Spanish MIR tables).
-   - Implement Two-Layer Course Package loader/exporter (`courses/.staging-<job_id>/` atomic compile, hard privacy boundary check rejecting personal state in `courses/`, immutable `lesson_uuid` enforcement — Carbon #9, #11).
-   - Implement `ts-fsrs` scheduler + review logging + read-time `exam_targets` horizon priority scorer + stale mastery overwrite guard (`created_at < last_tested_at` — Carbon #9).
-   - Implement non-blocking `worker_thread` `VACUUM INTO` → local `private/.tmp-backup.sqlite` → async copy + atomic rename to user cloud folder (Carbon #8).
-3. **M1 Slice 3 — Modular Provider Router, Lazy STT & Pedagogical State Machines:**
-   - Implement the 7 swappable provider slots (`packages/providers`), in-memory `spent_mtd + reserved_in_flight <= monthly_cap_usd` gate (Carbon #12), 4-tier Quota-Exhaustion Fallback (incl. Zero-AI Offline Study Mode), and lazy `parakeet-tdt-0.6b-v3` / `whisper.cpp` download w/ progress bar.
-   - Implement `packages/pedagogy`: Alvar Predict-Teach-Check (+ blind solver-verifier MCQ pass), Jane Street Strict Socratic Exam (typed JSON turns + scoped `socratic_synthetic_again`), One-Click Endless **"Review / Strengthen"**, Riddled fuzzy-anchored margins + orphan drawer + gated `Think With You`, Learning How to Learn heuristics (Sleep-Gated Mastery, Einstellung Escape, Cover-Up/Setup-Only, Knowledge-Collapse Protection), and staged Anki `.apkg` / MIR JSONL / PDF importers.
-4. **M1 Slice 4 — Apple-Simple UI, Nonce-CSP 2D/SVG Visualizers & Starter Course Packs:**
-   - Responsive single/multi-tab lesson workspace (`<1400px` single-column + popover margins; `>=1400px` 3-column `claude.dev` `TREE` + center + Riddled rail).
-   - Full `Settings → AI` tab (🟢/🟠/🔴 burn lines, `?` tooltips, collapsed `Advanced` editable system prompts, opt-in MCP server).
-   - `packages/visualizers-sdk` Nonce-CSP `srcdoc` iframe host (Carbon #3) with `layered-svg` (label toggle!) + `step-diagram`.
-   - Compile & verify starter **MIR Course Pack** (for Adri's cousin) and **Demographics / CS336 Pack** (for Adri).
+All 5 M1 packages (`@socrates/contracts`, `@socrates/core`, `@socrates/providers`, `@socrates/pedagogy`, `@socrates/visualizers-sdk`, `@socrates/desktop`) are implemented, typechecked, built, security-audited, and verified with **9 Vitest test suites (59/59 tests)**, live `sqlite3` schema trigger verification, and a live headless Electron 45 end-to-end vertical smoke test:
+
+1. **Core Engine Daemon & SQLite Kernel (`packages/core`):**
+   - `0001_init.sql` migration runner (WAL, `foreign_keys=ON`, `busy_timeout=5000`, SHA-256 checksum drift checks) + FIFO sync-only `SingleWriterQueue` rejecting `async` callbacks (Carbon #8).
+   - Boot crash-lease reset (`pending_sync_queue`, `course_build_jobs`, orphan `courses/.staging-*`), kernel-enforced `ProcessLock` (`SIGKILL` instant recovery), `<80`-byte `0600` UDS / Named Pipe NDJSON server, RAM-only `SecretsStore`, stdin pipe-EOF shutdown (Carbon #9, #10).
+   - Multi-Span Normalized Excerpt Verifier (`NFKC` + linebreak de-hyphenation + token n-gram containment + hard ellipsis rejection, Carbon #7).
+   - Two-Layer Course Package Loader & Exporter (`courses/.staging-<job_id>/`, hard privacy boundary guard, immutable `lesson_uuid` frontmatter enforcement, v1→v2 mastery-preserving upgrade + deprecation auto-suspend + margin re-anchoring, Carbon #9, #11).
+   - Pure `ts-fsrs` scheduler + read-time `exam_targets` horizon scorer + Sleep-Gated Mastery + Knowledge-Collapse Protection + stale mastery overwrite guard.
+   - Dedicated `worker_thread` `VACUUM INTO` cloud backup → local `.tmp-backup.sqlite` → async copy + atomic rename + 14-snapshot rolling prune + `notes/*.md` mirror (Carbon #8).
+   - Staged Anki JSON, MIR JSONL, and text/PDF source importers (Carbon #1, #2).
+   - Opt-In Local MCP Server (`127.0.0.1`, disabled by default, routing `graph.search`, `graph.get_concept`, `graph.upsert_mastery`, `review.get_due`, `course.list` through `SingleWriterQueue`).
+   - Two real MIT-licensed, source-grounded Starter Course Packs under `packages/core/starter-packs/`:
+     - **`mir-cardiology/`** (3 lessons, 6 verified MIR clinical vignettes, `MIR 2027` exam target, interactive **`cardiac-chambers.svg`** Layered SVG w/ toggleable labels).
+     - **`stanford-cs336/`** (3 lessons, 6 verified conceptual/quantitative questions, interactive **`kv-cache-flow.json`** Step Diagram).
+2. **Modular AI Provider Router & Lazy STT (`packages/providers`):**
+   - 7 swappable role slots (`DEFAULT_ROLE_SLOTS`, 🟢/🟠/🔴 burn tiers, `?` tooltips, editable system prompts w/ reset to default).
+   - Synchronous atomic micro-USD `SpendBudgetGate` preventing TOCTOU overshoots + idempotent 15s `live_voice` heartbeat settlement (Carbon #12).
+   - Adapters for OpenCode Go, OpenRouter (`:online`), Gemini (`google_search`), Anthropic, and local Ollama/llama.cpp/vLLM.
+   - 4-tier automatic fallback (`primary_cloud` w/ 2× Zod schema-repair → `secondary_cheap_api` → `opt_in_local_llm` → `zero_ai_offline`), CAPTCHA-safe grounded search, and lazy `SttManager` (`parakeet-tdt-0.6b-v3` default / `whisper.cpp` / `cloud_stt` w/ progress, SHA-256 check, and `AbortController` cancel).
+3. **Deterministic Pedagogical State Machines (`packages/pedagogy`):**
+   - Alvar Predict-Teach-Check (Kahn's DAG pruning + cycle detection, high-confidence `>= 75%` misconception repair, honest `"I don't know"`), Blind Solver-Verifier MCQ gate, Jane Street Strict Socratic Exam (debounced Carbon #12 `socratic_synthetic_again`, 2-miss explanation unlock, Devil's Advocate), all 4 *Learning How to Learn* heuristics (Sleep-Gated Mastery, Einstellung Escape / Park-and-Return, Cover-Up Recall & Setup-Only grader, Knowledge-Collapse Protection), Endless Review interleaving, and Riddled fuzzy re-anchoring + `ThinkWithYouGuard`.
+4. **Sandboxed Visualizers SDK (`packages/visualizers-sdk`):**
+   - Carbon #3 per-mount 128-bit cryptographic nonce CSP (`default-src 'none'; script-src 'nonce-<rand>' 'wasm-unsafe-eval'; ...; connect-src 'none';`) with `sandbox="allow-scripts"` only, zero-copy `MessageChannel` `ArrayBuffer` loading, and built-in `layered-svg` (label stripping, explode, part click/hover) & `step-diagram` plugins.
+5. **Thin Electron Shell & Responsive Apple-Simple UI (`apps/desktop`):**
+   - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `app.requestSingleInstanceLock()`, GPU `child-process-gone` recovery, `safeStorage` `basic_text` hard-rejection + Argon2id/AES-256-GCM passphrase vault fallback (`private/secrets.vault.enc`, `0o600`), Main-terminated UDS + `MessageChannelMain` zero-copy bridge (Carbon #4, #7, #10).
+   - Zero-key Onboarding Wizard, Multi-tab Main Dashboard (`Continue Learning` & `Review / Strengthen`), Responsive `claude.dev` Lesson Workspace (`<1400px` single-column w/ slide-out `TREE` & Margins; `>=1400px` 3-column w/ embedded Nonce-CSP `VisualizerFrame` + Strip Labels + Riddled highlight-to-ask + `Orphaned Notes` drawer), Endless FSRS Review / Strengthen w/ Cover-Up Recall, Alvar & Strict Socratic tabs, standalone Riddled Blank-Page Notes, Importer / Cloud Backup modal, and Student-Simple `Settings → AI` w/ burn legend, Lazy STT, and collapsed `Advanced` drawer.
 
 ---
 
-## External Inputs Still Running / Arriving Later
-- **Ultra Deep Research (UDR):** 4-pillar run (`2026-12-17-human-learning-science-history-ai` in `<research-runs>/`) covering cognitive science, pedagogy effect sizes, EdTech history, and AI-augmented learning RCTs — mine its synthesis for M2/M3 pedagogical tuning.
-- ***Learning How to Learn* transcripts:** Already transcribed — mine key evidence-based rules (chunking, interleaving, illusions of competence — skipping Pomodoro) for M2 prompt refinements.
+## Ready for Adri (Quick Commands)
+
+```bash
+cd ~/socrates
+npm test                 # Schema triggers + 9 Vitest suites (59/59 tests)
+npm run test:smoke       # Live headless Electron 45 vertical E2E smoke test
+npm --workspace @socrates/desktop run dev   # Launch Socrates desktop app locally!
+```
+
+---
+
+## Next Milestones (Needs Adri's Direction / Keys Before Starting)
+
+1. **Live Interactive Playtest + Optional Model Bake-Off:**
+   - Launch Socrates locally (`npm --workspace @socrates/desktop run dev`), walk through Onboarding → MIR Cardiology lesson + Strip Labels SVG → Review / Strengthen → Riddled Margins → Settings (try pasting an OpenCode Go or OpenRouter key + verifying Argon2id passphrase vault on Hyprland!).
+   - Optionally run the empirical model bake-off (DeepSeek V4.1 Flash / V4 Pro / Gemini 4 Neon / Claude Opus 5.5) on a full MIR chapter + Stanford CS336 lecture to refine default burn ratings & prompts.
+   - Push local `main` commits to `origin/main` when ready.
+2. **Milestone 2 — The Wow Layer:**
+   - Gemini Live Duplex 1 real-time voice/vision tutor (live cents meter, 15s spend heartbeats, **10-min silence auto-disconnect**, Post-Session Graph Extractor w/ verbatim unprompted-recall quotes).
+   - Continuity Camera / Virtual Webcam + LAN QR Phone-over-Paper bridge (Carbon #6).
+   - Unlabelled Presentation / Feynman Defense mode.
+   - Killable `WebContentsView` 3D/CAD/WASM visualizers (`Three.js` + `occt-import-js`, `port.close()` + `view.webContents.close()` — completes Carbon #10).
+   - AI Film Director (`packages/media-director`: Nano Banana 3 + Remotion/Manim + visual style presets).
+   - Cross-edition PDF calibration & mTLS/Tailscale LAN GPU-Rig mode.
+3. **Milestone 3 — Public Open-Source Launch:**
+   - Signed/notarized cross-OS installers, Plugin SDK docs & templates, Git-based Community Course Sharing Registry, integration of 4-pillar UDR findings (`<research-runs>/`).
