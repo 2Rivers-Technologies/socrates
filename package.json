@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "verify:schema": "bash packages/core/tests/verify-schema.sh",
+    "dev": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:core && npm --workspace @socrates/desktop run dev",
     "build:contracts": "npm --workspace @socrates/contracts run build",
     "build:providers": "npm --workspace @socrates/providers run build",
     "build:pedagogy": "npm --workspace @socrates/pedagogy run build",
