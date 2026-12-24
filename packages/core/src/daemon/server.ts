@@ -116,16 +116,25 @@ export async function startCoreDaemon(
       monthlyCapUsd: initialSettings.monthlyBudgetCapUsd,
       initialSpentMtdUsd,
       onRecordSpend: (event) => {
+        const key = event.idempotencyKey ?? event.reservationId;
+        const isLive = key.startsWith('live:');
+        const roleSlot = isLive ? 'live_voice' : 'router';
+        const providerId = isLive ? 'gemini' : 'routed';
+        const modelId = isLive ? 'gemini-live-duplex-1' : 'routed';
         void activeWriterQueue.writeTransaction((db) => {
           db.prepare(
             `INSERT OR IGNORE INTO spend_ledger (
                id, idempotency_key, ts, role_slot, provider_id, model_id,
                input_tokens, output_tokens, audio_seconds, images_count, estimated_usd
-             ) VALUES (?, ?, ?, 'router', 'routed', 'routed', 0, 0, 0, 0, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?)`,
           ).run(
             randomUUID(),
-            event.idempotencyKey ?? event.reservationId,
+            key,
             event.recordedAt,
+            roleSlot,
+            providerId,
+            modelId,
+            isLive ? 15 : 0,
             event.actualUsd,
           );
         });
@@ -136,6 +145,8 @@ export async function startCoreDaemon(
       budgetGate,
       getApiKey: (providerId) => secretsStore.getSecret(providerId),
       offlineMode: initialSettings.offlineMode,
+      vertexProjectId: initialSettings.vertexProjectId,
+      vertexLocation: initialSettings.vertexLocation,
       localLlmConfig:
         initialSettings.localLlmBaseUrl && initialSettings.localLlmModel
           ? {

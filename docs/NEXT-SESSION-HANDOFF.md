@@ -1,59 +1,63 @@
-# Next Session Handoff — Socrates (Session 2: Live Demo Critique + Vertex AI + M1 Polish)
+# Next Session Handoff — Socrates (Full Plan M1 + M2 + M3 Built — Ready for Adri's Live Review)
 
-**Date:** 2026-12-17 · **Status:** **MILESTONE 1 (PLAYABLE ALPHA — SLICES 1–4) COMPLETE, PUSHED TO `origin/main`, AND RUNNING NATIVELY ON ADRI'S MAC.**
+**Date:** 2026-12-24 · **Status:** **ALL PHASES BUILT (M1.1 + M2 + M3 COMPLETE) — 12/12 CARBON INVARIANTS GREEN, 14 TEST SUITES / 108 TESTS PASSING, ELECTRON SMOKE GREEN.**
 
 ---
 
-## What Shipped in Session 1
+## What Shipped on 2026-12-24 (All Remaining Phases)
 
-All 6 workspaces (`@socrates/contracts`, `@socrates/core`, `@socrates/providers`, `@socrates/pedagogy`, `@socrates/visualizers-sdk`, `@socrates/desktop`) were built end-to-end, security-audited, pushed to `2Rivers-Technologies/socrates` (`main`), and verified on BOTH Linux (`<dev-host>`) and macOS (Adri's MacBook):
+All 7 workspaces (`@socrates/contracts`, `@socrates/providers`, `@socrates/pedagogy`, `@socrates/visualizers-sdk`, `@socrates/media-director`, `@socrates/core`, `@socrates/desktop`) now implement the entire locked roadmap:
 
-- **10 / 12 Carbon Sign-Off Invariants 100% green** (every M1 invariant is verified; only M2-scoped #6 Phone-over-Paper and the M2 `WebContentsView` half of #10 remain — see `docs/CARBON-SIGNOFF-CHECKLIST.md`).
-- **Verification (all green on commit `099d8d1`):**
-  - `npm run verify:schema` — all `0001_init.sql` triggers & constraints pass live in `sqlite3`.
-  - `npm run typecheck && npm run build` — 0 errors across all 6 packages.
-  - `npm test` — **9 Vitest test suites, 60/60 tests passing** (`core-daemon`, `slice2-core`, `m1-integration`, `providers`, `pedagogy`, `visualizers`, `vault` incl. macOS Keychain + Linux `basic_text` rejection, `bridge`, `ui`).
-  - `npm run test:smoke` — **PASSED on both Linux and macOS** (boots Electron → spawns Core Engine → applies `0001_init.sql` → blocks `secrets.inject` from Renderer with `FORBIDDEN_METHOD` → completes 0-key onboarding installing real MIR Cardiology & Stanford CS336 packs → opens Lesson Workspace with `TREE` + sandboxed `<iframe sandbox="allow-scripts">` visualizer → runs Review / Strengthen & persists a real `ts-fsrs` rating → shuts down cleanly and unlinks socket).
-- **Post-alpha fixes already landed & pushed:**
-  - `5bad7a2`: Dynamic dev/prod CSP in Electron Main (`onHeadersReceived`, keeping strict `connect-src 'none'` in production while allowing Vite HMR in dev) + Wayland/Hyprland Ozone auto-detection (`apps/desktop/scripts/dev.mjs`).
-  - `099d8d1`: Handled Electron's Linux-only `safeStorage.getSelectedStorageBackend()` cleanly on macOS (`'keychain'`) and Windows (`'dpapi'`).
-- **Installed & tested on Adri's Mac (`~/socrates`):** Built natively and launched on his Mac screen. *(Note: Adri always works from his Mac, never at `<dev-host>`'s physical monitor — recorded in JARVIS memory `<local-notes>`. Note also that `gh` / GitHub SSH isn't authed on the Mac yet, so until he runs `gh auth login` on the Mac, sync from hub via `rsync -az --exclude=node_modules --exclude=dist --exclude=out /tmp/socrates-test/socrates/ <mac-host>:~/socrates/`.)*
+1. **M1.1 — First-Class `vertex_ai` Provider:**
+   - `VertexAiAdapter` supporting **both** Vertex Express API Key AND multi-line User ADC JSON (`adc.json` OAuth2 `refresh_token` exchange + in-memory token caching, zero `gcloud` CLI dependency), wired through Vault (`<= 16 KB`), Settings, Onboarding, and Core `ProviderRouter`.
+2. **M2 — Live Multimodal Tutor, Presentation Defense & Post-Call Graph Extractor:**
+   - `LiveDuplexManager` (live cents meter, 15s idempotent `spend_ledger` heartbeats under `role_slot = 'live_voice'`, atomic monthly budget cap, and **hard 10-minute / 600s silence auto-disconnect**).
+   - `PresentationDefense` (auto-strips visualizer labels, rubric coverage grading, strict Socratic Q&A hammering, 0–100 score) + `PostSessionGraphExtractor` (rejects `"makes sense"` inflation, requires verified verbatim unprompted-recall quotes staged as `awaiting_user_approval`) + **Metaphor Breakdown Check** heuristic.
+   - `LiveVoiceDefenseModal` in Renderer UI.
+3. **M2 — Phone-over-Paper Bridge (Carbon #6), Cross-Edition PDF Calibration & mTLS/Tailscale LAN Engine:**
+   - `PaperBridgeService` (Continuity Camera / Virtual Webcam descriptor + real local LAN HTTP server with zero-cert `<input type="file" accept="image/*" capture="environment">` capture + optional `/ca.crt` local root CA).
+   - `calibratePdfEdition` (computes median page offset & anchor remapping across shifted textbook editions via NFKC + de-hyphenation + n-gram verification).
+   - `validateLanEngineConfig` (rejects plaintext LAN tokens; enforces Tailscale CGNAT/ULA/`.ts.net` or mTLS `https://`/`wss://`).
+4. **M2 — Native 3D/CAD/Anatomy Visualizers, Headless Blender (`bpy`) Pipeline & Killable `WebContentsView` (Carbon #10):**
+   - `three-cad` plugin (offline 3D shaded viewer with orbit/zoom, radial exploded view, X/Y/Z cutaway slicing, cardiac/mechanical animation loop, label stripping, hover/click part picking; built-in `anatomical_heart` & `cad_drone_assembly` presets) + **MIR Cardiology Lesson 1** now ships an interactive 3D Heart (`visuals/cardiac-heart-3d.3d.json`).
+   - `blender-pipeline.ts` (`compileBlenderAssetScript`, `buildBlenderHeadlessCommand`, and `validate3DAssetProvenance` flagging unverified procedural medical anatomy).
+   - `VisualizerViewManager` in Electron Main enforcing `port1.close()` + `port2.close()` + `removeChildView` + `webContents.close()` on unmount and automatic GPU `child-process-gone` recovery (**completes Carbon #10**).
+5. **M2 — Two-Tier Interactive Code Lab (Python, C/C++, SQL, JS):**
+   - **Tier 1:** Sandboxed offline runner/compiler (`code-lab` plugin + `evaluateSandboxedCode` with Pyodide/Clang-WASM hooks + built-in offline Python/C/SQL/JS evaluators, Alvar **Predict-Before-Run**, unit test checklist, and Socratic Error Coach) + **Stanford CS336 Lesson 1** now ships a live Python/C BPE Code Lab (`visuals/bpe-code-lab.lab.json`).
+   - **Tier 2:** Opt-in local native shell (`NativeShellService`: isolated `private/workspaces/<courseId>/`, `autoExecuteImportedCourses: false`, per-command user confirmation, process-group timeout kill).
+6. **M2 — AI Film Director (`@socrates/media-director`):**
+   - 3 visual style presets (`vox_editorial`, `3blue1brown`, `medical_atlas`), `$0` code-only default storyboard compiler, opt-in cost-confirmed `cinematic-hook`, 30fps `1920x1080` Remotion render plan export, mandatory 3-question anti-illusion post-video verification gate (`>= 2/3` to unlock mastery), and `FilmDirectorModal` UI.
+7. **M3 — Public Open-Source Launch Assets:**
+   - `CourseRegistryService` (`listCatalog`, hard privacy-split `lintCourseDirectory` rejecting `private/`/`knowledge.db`/API keys, 1-click `installCourse`) + Community Registry & PDF Calibrator tabs in `ImporterBackupModal`.
+   - `apps/desktop/electron-builder.yml` (macOS signed/notarized `.dmg`, Linux `.AppImage`/`.deb`/`.pacman`, Windows NSIS), `.github/workflows/ci-release.yml`, `docs/PLUGIN-SDK.md`, and MIT starter templates (`templates/visualizer-plugin/`, `templates/provider-plugin/`).
 
-### Quick Commands on Adri's Mac
+---
+
+## Verification Snapshot (2026-12-24)
+- `npm run verify:schema` — **PASS**
+- `npm run typecheck` — **PASS** (0 errors across all 7 workspaces)
+- `npm run build` — **PASS** (all packages + Electron Main/Preload/Renderer production bundles)
+- `npm test` — **14 test files, 108/108 tests PASS**
+- `npm run test:smoke` — **PASS** (live Electron vertical smoke test)
+- **Carbon Sign-Off Checklist:** **12 / 12 invariants green** (`docs/CARBON-SIGNOFF-CHECKLIST.md`)
+
+---
+
+## Next Step: Adri's Live Mac Assessment & Polish Pass
+
+Sync to Mac and launch to assess every flow live:
 ```zsh
+# From <dev-host> (if Mac repo isn't pulled via git yet):
+rsync -az --exclude=node_modules --exclude=dist --exclude=out /tmp/socrates-test/socrates/ <mac-host>:~/socrates/
+
+# On Mac:
 cd ~/socrates
+npm install
 npm run dev
 ```
 
----
-
-## Exact Starting Plan for Session 2 (Tonight / Later Today)
-
-1. **Ingest Adri's Live Demo / Loom Walkthrough Critique (Priority #1):**
-   - Adri played with v1 on his Mac ("looks good, very mature for 3 hours, but we need to improve it a lot") and plans to record a live demo / Loom walking through every UX, visual, workflow, and pedagogical flaw he spots.
-   - Turn his Loom / feedback list into targeted, high-leverage M1.1 polish commits (and verify live on his Mac after each batch!).
-2. **Add First-Class `vertex_ai` Provider Adapter (Requested — OpenCode Go Tokens Exhausted):**
-   - Wire `vertex_ai` into `@socrates/contracts`, `@socrates/providers`, `@socrates/core`, and `SettingsPanel.tsx` so Adri can use his **$300 Google Cloud Vertex AI free trial** (`<gcp-project-id>`, `location: global`, active through ~2027-01-19):
-     - Support **both** Vertex Express API Key (`https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent?key=...`) **and** User ADC JSON (`adc.json` refresh-token exchange against `https://oauth2.googleapis.com/token` → `Authorization: Bearer <token>`, zero `gcloud` CLI dependency!).
-     - Also audit default model IDs in `packages/providers/src/defaults.ts` against live Vertex AI / Gemini / Anthropic / OpenRouter model IDs so every online slot answers live on the first try!
-3. **Interactive Real-AI Smoke Test (Online Study Modes):**
-   - Once `vertex_ai` (or Anthropic/OpenRouter) is connected on the Mac, test live online **Alvar Predict-Teach-Check**, **Strict Socratic Exam**, **Riddled Highlight-to-Ask Margins**, and **SpendBudgetGate** spend ledger persistence end-to-end.
-4. **Milestone 2 — The Wow Layer (After M1.1 Critique Polish Lands):**
-   - Gemini Live Duplex 1 (live cents meter, 15s spend heartbeats, **10-min silence auto-disconnect**, Post-Session Graph Extractor w/ verbatim unprompted-recall quotes).
-   - Continuity Camera / Virtual Webcam + LAN QR Phone-over-Paper bridge (Carbon #6).
-   - Unlabelled Presentation / Feynman Defense mode.
-   - Killable `WebContentsView` Native 3D/CAD/Anatomy Visualizers (`Three.js` + `occt-import-js`, cutaway clipping planes, animation scrubber, `port.close()` + `view.webContents.close()` — completes Carbon #10) + **Dual-Path 3D Asset Pipeline** (verified open anatomical `.glb` atlases like a 3D beating heart for MIR Cardiology + headless Blender `bpy` AI scripting for procedural/sliced `.glb` assets).
-   - **Two-Tier Interactive Code Lab** (added 2026-12-24): Tier 1 zero-install sandboxed WASM compiler & runner (**Pyodide** Python + **Clang/LLVM-WASM** C/C++ in isolated Web Workers, wired into Alvar/Socratic test-grading) + Tier 2 opt-in native PTY shell (`xterm.js` + `node-pty` in isolated per-course scratch workspace for CS336/PyTorch/native toolchains).
-   - AI Film Director (`packages/media-director`: Nano Banana 3 + Remotion/Manim + visual style presets).
-   - Cross-edition PDF calibration & mTLS/Tailscale LAN GPU-Rig mode.
-
----
-
-## Recent Decisions & Research (2026-12-24)
-- **Blood language (`anomalyco/blood`) evaluated & rejected as app stack** (full deep research: `<internal-workspace>/research/2026-12-24-blood-language-for-socrates.md`): stays on locked TS/Node Core + Electron Shell. Blood (`v0.0.22`) is impressive for CLI/WASM, but pre-alpha with unaudited TLS/crypto, ownership gaps, no `VACUUM INTO` in `bsqlite`, experimental Windows, and no 3D/WebRTC/rich-text/WASM-code-runner ecosystem. Revisit strictly for optional isolated WASM compute plugins in M3+.
-
----
-
-## External Inputs Available for M1.1 / M2 Tuning
-- **Ultra Deep Research (UDR):** 4-pillar run (`2026-12-17-human-learning-science-history-ai` in `<research-runs>/`) covering cognitive science, pedagogy effect sizes, EdTech history, and AI-augmented learning RCTs.
-- ***Learning How to Learn* transcripts:** Already transcribed — mine key evidence-based rules for prompt refinements.
+Suggested walkthrough to evaluate what needs changing/polishing:
+1. **Onboarding & Vertex AI Settings** (`Settings → Google Vertex AI ($300 Trial / ADC)` + verify `Advanced` stays collapsed until clicked).
+2. **MIR Cardiology Lesson 1** — spin, explode, slice open, beat-animate, and strip labels on the **Interactive 3D Heart**, then launch **Live / Defense** (check cents meter, 10:00 silence countdown, label-stripping, Phone-over-Paper QR bridge) and **Film Storyboard** (test the 3-question anti-illusion gate).
+3. **Stanford CS336 Lesson 1** — run Python & C in the **Two-Tier Code Lab** (test Predict-Before-Run, Socratic error hint, and opt-in Tier 2 Native Shell).
+4. **Import / Export Modal** — test **Community Registry** privacy lint & **PDF Edition Calibrator**.

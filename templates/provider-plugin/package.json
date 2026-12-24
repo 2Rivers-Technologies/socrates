@@ -1,0 +1,15 @@
+{
+  "name": "@socrates-template/provider-plugin",
+  "version": "0.1.0",
+  "description": "MIT starter template for a custom Socrates LlmAdapter provider plugin",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@socrates/providers": "^0.1.0"
+  }
+}

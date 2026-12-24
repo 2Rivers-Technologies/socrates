@@ -123,8 +123,9 @@ describe('Wave 2A — Full M1 Integration over Live Core Daemon UDS', () => {
       lessonUuid: mirLessons.result!.lessons[0]!.lessonUuid,
     });
     expect(mirLesson1.ok).toBe(true);
-    expect(mirLesson1.result?.visuals).toHaveLength(1);
+    expect(mirLesson1.result?.visuals.length).toBeGreaterThanOrEqual(2);
     expect(mirLesson1.result?.visuals[0]!.kind).toBe('layered-svg');
+    expect(mirLesson1.result?.visuals.some((v) => v.kind === 'three-cad')).toBe(true);
     const svgText = Buffer.from(mirLesson1.result!.visuals[0]!.payloadBase64, 'base64').toString(
       'utf8',
     );

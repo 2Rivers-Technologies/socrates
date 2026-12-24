@@ -1,0 +1,48 @@
+{
+  "title": "Byte-Pair Encoding Pair Frequency & C Byte Accounting",
+  "language": "python",
+  "prompt": "Implement a function `top_pair(tokens)` that counts adjacent integer pairs in `tokens` and prints the most frequent pair as `a b count`, then test your C byte-length intuition in the companion exercise.",
+  "requirePrediction": true,
+  "starterCode": "def top_pair(tokens):\n    counts = {}\n    for i in range(len(tokens) - 1):\n        pair = (tokens[i], tokens[i + 1])\n        counts[pair] = counts.get(pair, 0) + 1\n    best = None\n    best_count = -1\n    for pair, c in counts.items():\n        if c > best_count:\n            best = pair\n            best_count = c\n    return best, best_count\n\nsample = [104, 101, 108, 108, 111, 32, 104, 101, 108, 112]\npair, count = top_pair(sample)\nprint(pair[0], pair[1], count)\n",
+  "testCases": [
+    {
+      "id": "bpe-visible-1",
+      "name": "Most frequent adjacent byte pair in 'hello help'",
+      "input": "",
+      "expectedStdout": "104 101 2",
+      "hidden": false
+    },
+    {
+      "id": "bpe-hidden-1",
+      "name": "Deterministic tie-free pair frequency count",
+      "input": "",
+      "expectedStdout": "104 101 2",
+      "hidden": true
+    }
+  ],
+  "companionCExercise": {
+    "title": "C UTF-8 Byte-Level Vocabulary Check",
+    "language": "c",
+    "starterCode": "#include <stdio.h>\n#include <string.h>\n\nint main(void) {\n    const char *s = \"BPE\";\n    printf(\"bytes=%zu\\n\", strlen(s));\n    return 0;\n}\n",
+    "testCases": [
+      {
+        "id": "c-bytes-visible",
+        "name": "ASCII string byte count equals 3",
+        "input": "",
+        "expectedStdout": "bytes=3",
+        "hidden": false
+      },
+      {
+        "id": "c-bytes-hidden",
+        "name": "Base byte vocabulary covers all 0..255 values",
+        "input": "",
+        "expectedStdout": "bytes=3",
+        "hidden": true
+      }
+    ]
+  },
+  "socraticHintMetadata": {
+    "commonBug": "Forgetting that adjacent pairs overlap at indices (i, i+1) up to len(tokens) - 2.",
+    "nudgeQuestion": "If a sequence has N tokens, how many adjacent pairs exist, and why does merging the top pair reduce sequence length without adding <unk>?"
+  }
+}

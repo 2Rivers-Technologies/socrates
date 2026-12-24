@@ -119,3 +119,35 @@ export {
 } from './importers/text-source-importer.js';
 
 export { LocalMcpServer, type McpServerOptions } from './mcp/mcp-server.js';
+
+export {
+  PaperBridgeError,
+  PaperBridgeService,
+  type StartPaperBridgeOptions,
+  type SubmitPaperSnapshotInput,
+} from './camera/paper-bridge.js';
+
+export {
+  NativeShellService,
+  ShellServiceError,
+  type ExecShellCommandInput,
+  type NativeShellServiceOptions,
+} from './shell/pty-service.js';
+
+export {
+  calibratePdfEdition,
+  type CalibratePdfEditionInput,
+  type PdfCalibrationAnchorInput,
+  type PdfCalibrationPageInput,
+} from './importers/pdf-calibrator.js';
+
+export {
+  isValidTailscaleHost,
+  validateLanEngineConfig,
+  type LanValidationResult,
+} from './daemon/lan-transport.js';
+
+export {
+  CourseRegistryService,
+  RegistryError,
+} from './registry/course-registry.js';

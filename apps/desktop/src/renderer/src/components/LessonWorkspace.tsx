@@ -5,9 +5,11 @@ import {
   Circle,
   Clock,
   FileCheck2,
+  Film,
   GraduationCap,
   ListTree,
   MessageSquare,
+  Mic,
   RefreshCw,
   Sparkles,
   X,
@@ -19,6 +21,8 @@ import type {
 } from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
 import { MarkdownContent } from '../lib/markdown';
+import { FilmDirectorModal } from './FilmDirectorModal';
+import { LiveVoiceDefenseModal } from './LiveVoiceDefenseModal';
 import { MarginRail } from './MarginRail';
 import { VisualizerFrame } from './VisualizerFrame';
 
@@ -62,6 +66,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   // < 1400px slide-over drawer toggles
   const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
   const [mobileMarginsOpen, setMobileMarginsOpen] = useState(false);
+
+  // M2 Modals & Presentation Defense label stripping
+  const [showLiveDefenseModal, setShowLiveDefenseModal] = useState(false);
+  const [showFilmModal, setShowFilmModal] = useState(false);
+  const [defenseLabelsHidden, setDefenseLabelsHidden] = useState(false);
 
   // Load lesson list
   useEffect(() => {
@@ -315,14 +324,35 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           ) : (
             <div className="apple-card rounded-2xl px-7 py-8 sm:px-10 sm:py-9 space-y-6">
               {/* Lesson Header */}
-              <header className="space-y-2 border-b border-black/[0.06] pb-5">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6E73]">
-                  <span className="inline-flex items-center gap-1 font-medium text-[#0071E3]">
-                    <BookOpen className="h-3.5 w-3.5" />
-                    <span>{course.title}</span>
-                  </span>
-                  <span>·</span>
-                  <span>{lesson.readingMinutes} min read</span>
+              <header className="space-y-3 border-b border-black/[0.06] pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6E73]">
+                    <span className="inline-flex items-center gap-1 font-medium text-[#0071E3]">
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>{course.title}</span>
+                    </span>
+                    <span>·</span>
+                    <span>{lesson.readingMinutes} min read</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowLiveDefenseModal(true)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.1] bg-[#FBFBFD] px-3 py-1 text-xs font-medium text-[#1D1D1F] hover:bg-black/[0.04] transition-colors cursor-pointer"
+                    >
+                      <Mic className="h-3 w-3 text-[#0071E3]" />
+                      <span>Live / Defense</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFilmModal(true)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.1] bg-[#FBFBFD] px-3 py-1 text-xs font-medium text-[#1D1D1F] hover:bg-black/[0.04] transition-colors cursor-pointer"
+                    >
+                      <Film className="h-3 w-3 text-[#0071E3]" />
+                      <span>Film Storyboard</span>
+                    </button>
+                  </div>
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1D1D1F]">
                   {lesson.title}
@@ -343,6 +373,9 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                       title={vis.title}
                       mimeType={vis.mimeType}
                       payloadBase64={vis.payloadBase64}
+                      coreClient={coreClient}
+                      courseId={course.id}
+                      forceLabelsHidden={defenseLabelsHidden}
                     />
                   ))}
                 </section>
@@ -476,6 +509,26 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             />
           </div>
         </div>
+      )}
+
+      {showLiveDefenseModal && (
+        <LiveVoiceDefenseModal
+          coreClient={coreClient}
+          course={course}
+          lessonUuid={activeLessonUuid ?? undefined}
+          visualizerId={lesson?.visuals[0]?.id}
+          onLabelsStrippedChange={setDefenseLabelsHidden}
+          onClose={() => setShowLiveDefenseModal(false)}
+        />
+      )}
+
+      {showFilmModal && (
+        <FilmDirectorModal
+          coreClient={coreClient}
+          course={course}
+          lessonUuid={activeLessonUuid ?? undefined}
+          onClose={() => setShowFilmModal(false)}
+        />
       )}
     </div>
   );

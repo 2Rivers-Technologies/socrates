@@ -12,6 +12,8 @@ Understanding ventricular mechanics requires tracking **pressure**, **volume**, 
 
 ![Cardiac Chambers & Valves](visuals/cardiac-chambers.svg)
 
+![Interactive 3D Heart Anatomy](visuals/cardiac-heart-3d.3d.json)
+
 ## 1. Isovolumetric Phases & Heart Sounds
 
 At the onset of ventricular systole, left ventricular pressure exceeds left atrial pressure, snapping the mitral and tricuspid atrioventricular valves shut and producing the **S1** heart sound [^1]. Immediately thereafter, during **isovolumetric contraction**, ventricular pressure rises steeply while both the mitral and aortic valves remain closed, keeping ventricular volume constant at the end-diastolic volume (EDV) [^2].

@@ -4,10 +4,16 @@ import path from 'node:path';
 import {
   CORE_PROTOCOL_VERSION,
   CoreRpcSchemas,
+  ExtractedMasteryProposalSchema,
   type CoreRpcMethod,
+  type ExtractedMasteryProposal,
+  type FilmStoryboard,
+  type FilmStylePreset,
+  type LanEngineConfig,
   type MarginMessage,
   type MarginThread,
   type MasteryLevel,
+  type PresentationDefenseState,
   type ProviderRoleSlot,
   type RecoveryReport,
   type RpcResponseEnvelope,
@@ -17,11 +23,24 @@ import {
   RpcRequestEnvelopeSchema,
 } from '@socrates/contracts';
 import {
+  compileLessonStoryboard,
+  evaluatePostVideoGate,
+  type StoryboardCitationInput,
+} from '@socrates/media-director';
+import {
   AlvarSessionMachine,
   buildInterleavedReviewQueue,
+  extractMasteryProposalsFromTranscript,
   SocraticExamMachine,
+  startPresentationDefense,
+  submitDefenseAnswer,
+  submitLearnerPresentation,
+  type KnownConceptForExtraction,
 } from '@socrates/pedagogy';
 import {
+  LiveDuplexManager,
+  LiveSessionInactiveError,
+  LiveSessionNotFoundError,
   ProviderRouter,
   resolveRoleSlots,
   SpendBudgetGate,
@@ -30,6 +49,7 @@ import {
 } from '@socrates/providers';
 import { z } from 'zod';
 import { runCloudBackup } from '../backup/backup-service.js';
+import { PaperBridgeError, PaperBridgeService } from '../camera/paper-bridge.js';
 import { exportCoursePackage } from '../courses/exporter.js';
 import {
   CoursePackageValidationError,
@@ -38,6 +58,7 @@ import {
   PrivacyBoundaryViolationError,
   readCourseLesson,
 } from '../courses/package-loader.js';
+import { validateLanEngineConfig } from '../daemon/lan-transport.js';
 import type { SecretsStore } from '../daemon/secrets-store.js';
 import type { SettingsStore, SlotOverrideEntry } from '../daemon/settings-store.js';
 import {
@@ -47,10 +68,17 @@ import {
   seedStarterCoursesFromPacks,
 } from '../db/demo-seeder.js';
 import type { SingleWriterQueue } from '../db/writer-queue.js';
-import { getDueReviewQueue, submitFsrsReview } from '../fsrs/scheduler.js';
+import {
+  applyStagedMasteryProposal,
+  getDueReviewQueue,
+  submitFsrsReview,
+} from '../fsrs/scheduler.js';
 import { importAnkiDeck } from '../importers/anki-importer.js';
 import { importMirJsonl } from '../importers/mir-jsonl-importer.js';
+import { calibratePdfEdition } from '../importers/pdf-calibrator.js';
 import { LocalMcpServer } from '../mcp/mcp-server.js';
+import { CourseRegistryService, RegistryError } from '../registry/course-registry.js';
+import { NativeShellService, ShellServiceError } from '../shell/pty-service.js';
 
 export class CoreRpcError extends Error {
   readonly code: string;
@@ -177,7 +205,17 @@ export class CoreRpcRouter {
   readonly #providerRouter: ProviderRouter;
   readonly #sttManager: SttManager;
   readonly #mcpServer: LocalMcpServer;
+  readonly #liveManager: LiveDuplexManager;
+  readonly #paperBridge: PaperBridgeService;
+  readonly #shellService: NativeShellService;
+  readonly #registryService: CourseRegistryService;
   readonly #studySessions = new Map<string, ActiveStudySession>();
+  readonly #defenseSessions = new Map<string, PresentationDefenseState>();
+  readonly #storyboards = new Map<string, FilmStoryboard>();
+  readonly #liveHeartbeatLedgerState = new Map<
+    string,
+    { count: number; estimatedCents: number }
+  >();
 
   constructor(deps: CoreRouterDeps) {
     this.#deps = deps;
@@ -191,10 +229,22 @@ export class CoreRpcRouter {
         budgetGate: this.#budgetGate,
         getApiKey: (providerId) => deps.secretsStore.getSecret(providerId),
         offlineMode: settings.offlineMode,
+        vertexProjectId: settings.vertexProjectId,
+        vertexLocation: settings.vertexLocation,
       });
     this.#sttManager = deps.sttManager ?? new SttManager({ dataDir: deps.dataDir });
     this.#mcpServer =
       deps.mcpServer ?? new LocalMcpServer({ writerQueue: deps.writerQueue, port: 0 });
+    this.#liveManager = new LiveDuplexManager({
+      budgetGate: this.#budgetGate,
+      router: this.#providerRouter,
+    });
+    this.#paperBridge = new PaperBridgeService();
+    this.#shellService = new NativeShellService({
+      dataDir: deps.dataDir,
+      getOptInEnabled: () => deps.settingsStore.read().codeShellOptIn,
+    });
+    this.#registryService = new CourseRegistryService();
   }
 
   async handleRawMessage(rawMessage: unknown): Promise<RpcResponseEnvelope> {
@@ -259,13 +309,36 @@ export class CoreRpcRouter {
         err instanceof CourseNotFoundError ||
         err instanceof CoreRpcError ||
         err instanceof CoursePackageValidationError ||
-        err instanceof PrivacyBoundaryViolationError
+        err instanceof PrivacyBoundaryViolationError ||
+        err instanceof ShellServiceError ||
+        err instanceof PaperBridgeError ||
+        err instanceof RegistryError
       ) {
         return {
           id,
           ok: false,
           error: {
             code: err.code,
+            message: err.message,
+          },
+        };
+      }
+      if (err instanceof LiveSessionNotFoundError) {
+        return {
+          id,
+          ok: false,
+          error: {
+            code: 'LIVE_SESSION_NOT_FOUND',
+            message: err.message,
+          },
+        };
+      }
+      if (err instanceof LiveSessionInactiveError) {
+        return {
+          id,
+          ok: false,
+          error: {
+            code: 'LIVE_SESSION_INACTIVE',
             message: err.message,
           },
         };
@@ -550,6 +623,242 @@ export class CoreRpcRouter {
         const settings = this.#deps.settingsStore.read();
         await this.#sttManager.cancelDownload();
         return this.#sttManager.getState(settings.sttEngine);
+      }
+
+      // --- M2: Live Voice Tutor ---
+      case 'live.startSession': {
+        const { courseId, conceptId, maxSilenceSeconds } = params as z.infer<
+          (typeof CoreRpcSchemas)['live.startSession']['params']
+        >;
+        const state = this.#liveManager.startSession({
+          courseId: courseId ?? null,
+          conceptId: conceptId ?? null,
+          maxSilenceSeconds,
+        });
+        this.#liveHeartbeatLedgerState.set(state.sessionId, {
+          count: state.heartbeatCount,
+          estimatedCents: state.estimatedCents,
+        });
+        return state;
+      }
+
+      case 'live.sendUtterance': {
+        const { sessionId, transcript, includeAnalogyCheck } = params as z.infer<
+          (typeof CoreRpcSchemas)['live.sendUtterance']['params']
+        >;
+        return this.#liveManager.sendUtterance(sessionId, transcript, {
+          includeAnalogyCheck,
+        });
+      }
+
+      case 'live.tickHeartbeat': {
+        const { sessionId, silenceDeltaSeconds } = params as z.infer<
+          (typeof CoreRpcSchemas)['live.tickHeartbeat']['params']
+        >;
+        return this.#tickLiveHeartbeat(sessionId, silenceDeltaSeconds);
+      }
+
+      case 'live.endSession': {
+        const { sessionId, reason } = params as z.infer<
+          (typeof CoreRpcSchemas)['live.endSession']['params']
+        >;
+        return this.#liveManager.endSession(sessionId, reason);
+      }
+
+      case 'live.getSession': {
+        const { sessionId } = params as z.infer<
+          (typeof CoreRpcSchemas)['live.getSession']['params']
+        >;
+        return this.#liveManager.getSession(sessionId);
+      }
+
+      // --- M2: Presentation Defense ---
+      case 'defense.start': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['defense.start']['params']
+        >;
+        return this.#startDefense(input);
+      }
+
+      case 'defense.submitPresentation': {
+        const { sessionId, transcript } = params as z.infer<
+          (typeof CoreRpcSchemas)['defense.submitPresentation']['params']
+        >;
+        const existing = this.#defenseSessions.get(sessionId);
+        if (!existing) {
+          throw new CoreRpcError(
+            'DEFENSE_SESSION_NOT_FOUND',
+            `Presentation defense session not found: ${sessionId}`,
+          );
+        }
+        const updated = submitLearnerPresentation(existing, transcript);
+        this.#defenseSessions.set(sessionId, updated);
+        return updated;
+      }
+
+      case 'defense.submitAnswer': {
+        const { sessionId, answer } = params as z.infer<
+          (typeof CoreRpcSchemas)['defense.submitAnswer']['params']
+        >;
+        const existing = this.#defenseSessions.get(sessionId);
+        if (!existing) {
+          throw new CoreRpcError(
+            'DEFENSE_SESSION_NOT_FOUND',
+            `Presentation defense session not found: ${sessionId}`,
+          );
+        }
+        const updated = submitDefenseAnswer(existing, answer);
+        this.#defenseSessions.set(sessionId, updated);
+        return updated;
+      }
+
+      // --- M2: Post-Session Graph Extractor ---
+      case 'extractor.extractFromTranscript': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['extractor.extractFromTranscript']['params']
+        >;
+        return this.#extractFromTranscript(input);
+      }
+
+      case 'extractor.listPending': {
+        return this.#listPendingExtractorProposals();
+      }
+
+      case 'extractor.resolveProposal': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['extractor.resolveProposal']['params']
+        >;
+        return this.#resolveExtractorProposal(input);
+      }
+
+      // --- M2: Phone-over-Paper Bridge ---
+      case 'paper.getStatus': {
+        return this.#paperBridge.getStatus();
+      }
+
+      case 'paper.startBridge': {
+        const { enableLocalHttpsCa } = params as z.infer<
+          (typeof CoreRpcSchemas)['paper.startBridge']['params']
+        >;
+        return this.#paperBridge.start({ enableLocalHttpsCa });
+      }
+
+      case 'paper.stopBridge': {
+        return this.#paperBridge.stop();
+      }
+
+      case 'paper.listSnapshots': {
+        return { snapshots: this.#paperBridge.listSnapshots() };
+      }
+
+      case 'paper.submitSnapshot': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['paper.submitSnapshot']['params']
+        >;
+        return this.#paperBridge.submitSnapshot(input);
+      }
+
+      // --- M2: Tier 2 Opt-In Native PTY/Shell ---
+      case 'shell.getPolicy': {
+        return this.#shellService.getPolicy();
+      }
+
+      case 'shell.setOptIn': {
+        const { enabled } = params as z.infer<
+          (typeof CoreRpcSchemas)['shell.setOptIn']['params']
+        >;
+        this.#deps.settingsStore.update({ codeShellOptIn: enabled });
+        return this.#shellService.getPolicy();
+      }
+
+      case 'shell.execCommand': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['shell.execCommand']['params']
+        >;
+        return this.#shellService.execCommand(input);
+      }
+
+      case 'shell.resetWorkspace': {
+        const { courseId } = params as z.infer<
+          (typeof CoreRpcSchemas)['shell.resetWorkspace']['params']
+        >;
+        return this.#shellService.resetWorkspace(courseId);
+      }
+
+      // --- M2: AI Film Director ---
+      case 'media.listStoryboards': {
+        const { courseId } = params as z.infer<
+          (typeof CoreRpcSchemas)['media.listStoryboards']['params']
+        >;
+        const storyboards = Array.from(this.#storyboards.values()).filter(
+          (sb) => sb.courseId === courseId,
+        );
+        return { storyboards };
+      }
+
+      case 'media.compileStoryboard': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['media.compileStoryboard']['params']
+        >;
+        return this.#compileStoryboard(input);
+      }
+
+      case 'media.submitGateAnswers': {
+        const { storyboardId, answers } = params as z.infer<
+          (typeof CoreRpcSchemas)['media.submitGateAnswers']['params']
+        >;
+        const storyboard = this.#storyboards.get(storyboardId);
+        if (!storyboard) {
+          throw new CoreRpcError(
+            'STORYBOARD_NOT_FOUND',
+            `Storyboard not found: ${storyboardId}`,
+          );
+        }
+        return evaluatePostVideoGate(storyboard, answers);
+      }
+
+      // --- M2: Cross-Edition PDF Calibration ---
+      case 'importers.calibratePdfEdition': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['importers.calibratePdfEdition']['params']
+        >;
+        return this.#calibratePdfEdition(input);
+      }
+
+      // --- M2: mTLS / Tailscale LAN Engine ---
+      case 'lan.getConfig': {
+        return this.#deps.settingsStore.read().lanEngine;
+      }
+
+      case 'lan.validateEndpoint': {
+        const config = params as LanEngineConfig;
+        return validateLanEngineConfig(config);
+      }
+
+      // --- M3: Community Course Sharing Registry ---
+      case 'registry.listCatalog': {
+        const { query } = params as z.infer<
+          (typeof CoreRpcSchemas)['registry.listCatalog']['params']
+        >;
+        return { entries: this.#registryService.listCatalog(query) };
+      }
+
+      case 'registry.lintCourseDir': {
+        const { courseDir } = params as z.infer<
+          (typeof CoreRpcSchemas)['registry.lintCourseDir']['params']
+        >;
+        return this.#registryService.lintCourseDirectory(courseDir);
+      }
+
+      case 'registry.installCourse': {
+        const { slug } = params as z.infer<
+          (typeof CoreRpcSchemas)['registry.installCourse']['params']
+        >;
+        return this.#registryService.installCourse(
+          slug,
+          this.#deps.writerQueue,
+          this.#deps.dataDir,
+        );
       }
     }
   }
@@ -1492,6 +1801,11 @@ export class CoreRpcRouter {
       sttEngine: settings.sttEngine,
       mcpEnabled: settings.mcpEnabled,
       mcpPort: this.#mcpServer.isRunning ? this.#mcpServer.port : null,
+      filmStylePreset: settings.filmStylePreset,
+      codeShellOptIn: settings.codeShellOptIn,
+      vertexProjectId: settings.vertexProjectId,
+      vertexLocation: settings.vertexLocation,
+      lanEngine: settings.lanEngine,
       roleSlots,
     };
   }
@@ -1503,6 +1817,13 @@ export class CoreRpcRouter {
     const nextOverrides: Record<string, SlotOverrideEntry> = {
       ...current.slotOverrides,
     };
+
+    if (patch.lanEngine !== undefined) {
+      const lanValidation = validateLanEngineConfig(patch.lanEngine);
+      if (!lanValidation.valid) {
+        throw new CoreRpcError('INVALID_LAN_CONFIG', lanValidation.reason);
+      }
+    }
 
     if (patch.slotOverride) {
       const { slot, providerId, modelId, customSystemPrompt } = patch.slotOverride;
@@ -1526,6 +1847,11 @@ export class CoreRpcRouter {
       localLlmModel: patch.localLlmModel,
       sttEngine: patch.sttEngine,
       mcpEnabled: patch.mcpEnabled,
+      filmStylePreset: patch.filmStylePreset,
+      codeShellOptIn: patch.codeShellOptIn,
+      vertexProjectId: patch.vertexProjectId,
+      vertexLocation: patch.vertexLocation,
+      lanEngine: patch.lanEngine,
       slotOverrides: nextOverrides,
     });
 
@@ -1539,5 +1865,373 @@ export class CoreRpcRouter {
     }
 
     return this.#getSettingsSnapshot();
+  }
+
+  // ==========================================================================
+  // M2 / M3 Subsystems (Live Voice, Defense, Extractor, Media, PDF Calibration)
+  // ==========================================================================
+
+  async #tickLiveHeartbeat(sessionId: string, silenceDeltaSeconds: number) {
+    const prev = this.#liveHeartbeatLedgerState.get(sessionId) ?? {
+      count: 0,
+      estimatedCents: 0,
+    };
+    const state = this.#liveManager.tickHeartbeat(sessionId, silenceDeltaSeconds);
+
+    if (state.heartbeatCount > prev.count) {
+      const deltaCents = Math.max(0, state.estimatedCents - prev.estimatedCents);
+      const deltaUsd = deltaCents / 100;
+      const hbIndex = state.heartbeatCount;
+      const idempotencyKey = `live:${sessionId}:hb:${hbIndex}`;
+      const nowIso = new Date().toISOString();
+
+      await this.#deps.writerQueue.writeTransaction((db) => {
+        db.prepare(
+          `INSERT OR IGNORE INTO spend_ledger (
+             id, idempotency_key, ts, role_slot, provider_id, model_id,
+             input_tokens, output_tokens, audio_seconds, images_count, estimated_usd
+           ) VALUES (?, ?, ?, 'live_voice', 'gemini', 'gemini-live-duplex-1', 0, 0, ?, 0, ?)`,
+        ).run(
+          randomUUID(),
+          idempotencyKey,
+          nowIso,
+          Math.max(0, Math.round(silenceDeltaSeconds)),
+          deltaUsd,
+        );
+      });
+
+      this.#liveHeartbeatLedgerState.set(sessionId, {
+        count: state.heartbeatCount,
+        estimatedCents: state.estimatedCents,
+      });
+    }
+
+    return state;
+  }
+
+  #startDefense(
+    input: z.infer<(typeof CoreRpcSchemas)['defense.start']['params']>,
+  ): PresentationDefenseState {
+    let rubricPoints = (input.rubricPoints ?? [])
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+
+    if (rubricPoints.length === 0) {
+      rubricPoints = this.#deps.writerQueue.read((db) => {
+        const propRows = db
+          .prepare(
+            `SELECT p.statement
+             FROM propositions p
+             JOIN course_concept_map ccm ON ccm.concept_id = p.concept_id
+             WHERE ccm.course_id = ?
+               AND p.deprecated_at IS NULL
+             ORDER BY p.created_at ASC
+             LIMIT 6`,
+          )
+          .all(input.courseId) as Array<{ statement: string }>;
+
+        if (propRows.length > 0) {
+          return propRows.map((r) => r.statement);
+        }
+
+        const conceptRows = db
+          .prepare(
+            `SELECT c.title
+             FROM concepts c
+             JOIN course_concept_map ccm ON ccm.concept_id = c.id
+             WHERE ccm.course_id = ?
+               AND c.deprecated_at IS NULL
+             ORDER BY c.created_at ASC
+             LIMIT 6`,
+          )
+          .all(input.courseId) as Array<{ title: string }>;
+
+        return conceptRows.map((r) => r.title);
+      });
+    }
+
+    const sessionId = randomUUID();
+    const state = startPresentationDefense({
+      sessionId,
+      courseId: input.courseId,
+      lessonUuid: input.lessonUuid ?? null,
+      visualizerId: input.visualizerId ?? null,
+      rubricPoints,
+    });
+    this.#defenseSessions.set(sessionId, state);
+    return state;
+  }
+
+  async #extractFromTranscript(
+    input: z.infer<(typeof CoreRpcSchemas)['extractor.extractFromTranscript']['params']>,
+  ): Promise<{ proposals: ExtractedMasteryProposal[] }> {
+    const knownConcepts = this.#deps.writerQueue.read((db) => {
+      const conceptRows = input.courseId
+        ? (db
+            .prepare(
+              `SELECT c.id, c.title
+               FROM concepts c
+               JOIN course_concept_map ccm ON ccm.concept_id = c.id
+               WHERE ccm.course_id = ? AND c.deprecated_at IS NULL`,
+            )
+            .all(input.courseId) as Array<{ id: string; title: string }>)
+        : (db
+            .prepare(
+              `SELECT id, title
+               FROM concepts
+               WHERE deprecated_at IS NULL`,
+            )
+            .all() as Array<{ id: string; title: string }>);
+
+      const propStmt = db.prepare(
+        `SELECT id, statement
+         FROM propositions
+         WHERE concept_id = ? AND deprecated_at IS NULL`,
+      );
+
+      const result: KnownConceptForExtraction[] = [];
+      for (const c of conceptRows) {
+        const props = propStmt.all(c.id) as Array<{
+          id: string;
+          statement: string;
+        }>;
+        const terms = new Set<string>();
+        for (const w of tokenizeContentWords(c.title)) {
+          terms.add(w);
+        }
+        for (const p of props) {
+          for (const w of tokenizeContentWords(p.statement)) {
+            terms.add(w);
+          }
+        }
+        result.push({
+          conceptId: c.id,
+          conceptTitle: c.title,
+          propositionId: props[0]?.id ?? null,
+          keyTerms: Array.from(terms),
+        });
+      }
+      return result;
+    });
+
+    const proposals = extractMasteryProposalsFromTranscript({
+      sessionId: input.sessionId,
+      transcript: input.transcript,
+      knownConcepts,
+    });
+
+    if (proposals.length > 0) {
+      await this.#deps.writerQueue.writeTransaction((db) => {
+        const stmt = db.prepare(
+          `INSERT OR IGNORE INTO pending_sync_queue (
+             id, idempotency_key, kind, payload_json, status, attempt_count, created_at
+           ) VALUES (?, ?, 'mastery_staging_proposal', ?, 'awaiting_user_approval', 0, ?)`,
+        );
+        for (const proposal of proposals) {
+          stmt.run(
+            proposal.proposalId,
+            `mastery:${proposal.proposalId}`,
+            JSON.stringify(proposal),
+            proposal.createdAt,
+          );
+        }
+      });
+    }
+
+    return { proposals };
+  }
+
+  #listPendingExtractorProposals(): { proposals: ExtractedMasteryProposal[] } {
+    const rows = this.#deps.writerQueue.read((db) =>
+      db
+        .prepare(
+          `SELECT payload_json
+           FROM pending_sync_queue
+           WHERE kind = 'mastery_staging_proposal'
+             AND status = 'awaiting_user_approval'
+           ORDER BY created_at DESC`,
+        )
+        .all() as Array<{ payload_json: string }>,
+    );
+
+    const proposals: ExtractedMasteryProposal[] = [];
+    for (const row of rows) {
+      try {
+        proposals.push(ExtractedMasteryProposalSchema.parse(JSON.parse(row.payload_json)));
+      } catch {
+        // skip malformed staged row
+      }
+    }
+    return { proposals };
+  }
+
+  async #resolveExtractorProposal(
+    input: z.infer<(typeof CoreRpcSchemas)['extractor.resolveProposal']['params']>,
+  ): Promise<ExtractedMasteryProposal> {
+    const row = this.#deps.writerQueue.read((db) =>
+      db
+        .prepare(
+          `SELECT id, payload_json, status
+           FROM pending_sync_queue
+           WHERE id = ? AND kind = 'mastery_staging_proposal'`,
+        )
+        .get(input.proposalId) as
+        | { id: string; payload_json: string; status: string }
+        | undefined,
+    );
+
+    if (!row) {
+      throw new CoreRpcError(
+        'PROPOSAL_NOT_FOUND',
+        `Mastery proposal not found: ${input.proposalId}`,
+      );
+    }
+
+    const proposal = ExtractedMasteryProposalSchema.parse(JSON.parse(row.payload_json));
+    if (input.decision === 'approve') {
+      await applyStagedMasteryProposal(this.#deps.writerQueue, {
+        conceptId: proposal.conceptId,
+        proposedMasteryLevel: proposal.proposedMasteryLevel,
+        createdAt: proposal.createdAt,
+      });
+    }
+
+    const updated: ExtractedMasteryProposal = {
+      ...proposal,
+      status: input.decision === 'approve' ? 'approved' : 'rejected',
+    };
+
+    await this.#deps.writerQueue.writeTransaction((db) => {
+      db.prepare(
+        `UPDATE pending_sync_queue
+         SET status = 'done', payload_json = ?
+         WHERE id = ?`,
+      ).run(JSON.stringify(updated), input.proposalId);
+    });
+
+    return updated;
+  }
+
+  #compileStoryboard(
+    input: z.infer<(typeof CoreRpcSchemas)['media.compileStoryboard']['params']>,
+  ): FilmStoryboard {
+    const settings = this.#deps.settingsStore.read();
+    const stylePreset: FilmStylePreset =
+      input.stylePreset ?? settings.filmStylePreset;
+
+    const lessonData = this.#deps.writerQueue.read((db) => {
+      if (input.lessonUuid) {
+        const lesson = readCourseLesson(
+          db,
+          this.#deps.dataDir,
+          input.courseId,
+          input.lessonUuid,
+        );
+        return {
+          lessonUuid: lesson.lessonUuid,
+          title: lesson.title,
+          markdown: lesson.markdown,
+          citations: lesson.citations.map((c) => ({
+            sourceId: c.sourceId,
+            locator: c.locator,
+            excerpt: c.excerpt,
+          })) satisfies StoryboardCitationInput[],
+        };
+      }
+
+      const listed = listCourseLessons(db, this.#deps.dataDir, input.courseId);
+      if (listed.lessons.length > 0) {
+        const first = readCourseLesson(
+          db,
+          this.#deps.dataDir,
+          input.courseId,
+          listed.lessons[0]!.lessonUuid,
+        );
+        return {
+          lessonUuid: first.lessonUuid,
+          title: first.title,
+          markdown: first.markdown,
+          citations: first.citations.map((c) => ({
+            sourceId: c.sourceId,
+            locator: c.locator,
+            excerpt: c.excerpt,
+          })) satisfies StoryboardCitationInput[],
+        };
+      }
+
+      const overview = getCourseOverview(db, input.courseId);
+      const fallbackMd = overview.concepts
+        .map((c) => `## ${c.title}\n\nCore mechanism and recall principles for ${c.title}.`)
+        .join('\n\n');
+      return {
+        lessonUuid: null,
+        title: overview.course.title,
+        markdown: fallbackMd || `# ${overview.course.title}`,
+        citations: [] as StoryboardCitationInput[],
+      };
+    });
+
+    const storyboard = compileLessonStoryboard({
+      courseId: input.courseId,
+      lessonUuid: lessonData.lessonUuid,
+      title: lessonData.title,
+      markdown: lessonData.markdown,
+      stylePreset,
+      includeCinematicHook: input.includeCinematicHook,
+      citations: lessonData.citations,
+    });
+
+    this.#storyboards.set(storyboard.storyboardId, storyboard);
+    return storyboard;
+  }
+
+  async #calibratePdfEdition(
+    input: z.infer<(typeof CoreRpcSchemas)['importers.calibratePdfEdition']['params']>,
+  ) {
+    const anchors = this.#deps.writerQueue.read((db) => {
+      const rows = db
+        .prepare(
+          `SELECT ps.source_id, ps.locator, ps.excerpt
+           FROM proposition_sources ps
+           JOIN sources s ON s.id = ps.source_id
+           WHERE s.course_id = ?`,
+        )
+        .all(input.courseId) as Array<{
+        source_id: string;
+        locator: string;
+        excerpt: string;
+      }>;
+
+      return rows.map((r) => {
+        const pageMatch = r.locator.match(/\bp\.?\s*(\d+)\b/i);
+        const originalPage = pageMatch ? Number(pageMatch[1]) : 1;
+        return {
+          sourceId: r.source_id,
+          originalPage,
+          excerpt: r.excerpt,
+        };
+      });
+    });
+
+    const result = calibratePdfEdition({
+      courseId: input.courseId,
+      editionLabel: input.editionLabel,
+      anchors,
+      pages: input.pages,
+    });
+
+    if (result.matchedAnchors > 0) {
+      const matchedSourceIds = Array.from(
+        new Set(result.anchorRemap.map((a) => a.sourceId)),
+      );
+      await this.#deps.writerQueue.writeTransaction((db) => {
+        const stmt = db.prepare('UPDATE sources SET page_offset = ? WHERE id = ?');
+        for (const sid of matchedSourceIds) {
+          stmt.run(result.medianPageOffset, sid);
+        }
+      });
+    }
+
+    return result;
   }
 }

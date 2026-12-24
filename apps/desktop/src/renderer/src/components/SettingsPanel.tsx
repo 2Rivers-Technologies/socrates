@@ -19,6 +19,8 @@ import {
 import type {
   AppSettingsSnapshot,
   CoreRpcResult,
+  FilmStylePreset,
+  LanEngineConfig,
   ProviderId,
   RoleSlotSettings,
   SttDownloadState,
@@ -42,6 +44,7 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   opencode_go: 'OpenCode Go ($10/mo)',
   openrouter: 'OpenRouter',
   gemini: 'Google Gemini',
+  vertex_ai: 'Google Vertex AI ($300 Trial / ADC)',
   anthropic: 'Anthropic',
   openai_compatible: 'OpenAI-Compatible / Ollama',
 };
@@ -78,6 +81,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>('opencode_go');
   const [passphraseInput, setPassphraseInput] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [vertexProjectId, setVertexProjectId] = useState('');
+  const [vertexLocation, setVertexLocation] = useState('global');
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -85,6 +90,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [budgetInput, setBudgetInput] = useState('25');
   const [localLlmUrl, setLocalLlmUrl] = useState('');
   const [localLlmModel, setLocalLlmModel] = useState('');
+  const [lanConfig, setLanConfig] = useState<LanEngineConfig>({
+    enabled: false,
+    mode: 'disabled',
+    endpointUrl: null,
+    clientCertPath: null,
+    clientKeyPath: null,
+    caCertPath: null,
+    rejectPlaintext: true,
+  });
+  const [lanValidationMsg, setLanValidationMsg] = useState<string | null>(null);
   const [slotDrafts, setSlotDrafts] = useState<
     Record<string, { providerId: string; modelId: string; customSystemPrompt: string }>
   >({});
@@ -107,6 +122,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         setBudgetInput(String(s.monthlyBudgetCapUsd));
         setLocalLlmUrl(s.localLlmBaseUrl ?? '');
         setLocalLlmModel(s.localLlmModel ?? '');
+        setVertexProjectId(s.vertexProjectId ?? '');
+        setVertexLocation(s.vertexLocation ?? 'global');
+        if (s.lanEngine) {
+          setLanConfig(s.lanEngine);
+        }
         const drafts: Record<
           string,
           { providerId: string; modelId: string; customSystemPrompt: string }
@@ -148,6 +168,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         const updated = await desktopApi.saveProviderKey(selectedProvider, apiKeyInput.trim());
         onVaultStatusChange(updated);
         setApiKeyInput('');
+      }
+      if (selectedProvider === 'vertex_ai') {
+        const updatedSettings = await coreClient.call('settings.update', {
+          vertexProjectId: vertexProjectId.trim() || null,
+          vertexLocation: vertexLocation.trim() || 'global',
+        });
+        setSettings(updatedSettings);
       }
     } catch (err) {
       setSettingsError(err instanceof Error ? err.message : String(err));
@@ -204,6 +231,45 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setSettings(updated);
     } catch (err) {
       setSettingsError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleFilmStyleChange = async (preset: FilmStylePreset): Promise<void> => {
+    try {
+      const updated = await coreClient.call('settings.update', { filmStylePreset: preset });
+      setSettings(updated);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleToggleCodeShell = async (): Promise<void> => {
+    if (!settings) return;
+    try {
+      const updated = await coreClient.call('settings.update', {
+        codeShellOptIn: !settings.codeShellOptIn,
+      });
+      setSettings(updated);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleValidateLanEndpoint = async (): Promise<void> => {
+    setLanValidationMsg(null);
+    try {
+      const res = await coreClient.call('lan.validateEndpoint', lanConfig);
+      setLanValidationMsg(
+        res.valid
+          ? `Valid (${res.normalizedUrl ?? 'OK'}): ${res.reason}`
+          : `Rejected: ${res.reason}`,
+      );
+      if (res.valid) {
+        const updated = await coreClient.call('settings.update', { lanEngine: lanConfig });
+        setSettings(updated);
+      }
+    } catch (err) {
+      setLanValidationMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -380,6 +446,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <select
+              aria-label="AI Provider"
               value={selectedProvider}
               onChange={(e) => setSelectedProvider(e.target.value as ProviderId)}
               className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-sm focus:border-[#0071E3] focus:outline-none"
@@ -395,10 +462,35 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               type="password"
               value={apiKeyInput}
               onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Paste API key"
+              placeholder={
+                selectedProvider === 'vertex_ai'
+                  ? 'Paste Vertex Express API Key OR User ADC JSON (adc.json)'
+                  : 'Paste API key'
+              }
               className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-sm focus:border-[#0071E3] focus:outline-none"
             />
           </div>
+
+          {selectedProvider === 'vertex_ai' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                aria-label="Vertex Project ID"
+                value={vertexProjectId}
+                onChange={(e) => setVertexProjectId(e.target.value)}
+                placeholder="Vertex Project ID (optional for Express key)"
+                className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-xs focus:border-[#0071E3] focus:outline-none"
+              />
+              <input
+                type="text"
+                aria-label="Vertex Location"
+                value={vertexLocation}
+                onChange={(e) => setVertexLocation(e.target.value)}
+                placeholder="Vertex Location (default: global)"
+                className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-xs focus:border-[#0071E3] focus:outline-none"
+              />
+            </div>
+          )}
 
           {vaultStatus && !vaultStatus.unlocked && (
             <input
@@ -713,6 +805,156 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 >
                   {settings.mcpEnabled ? 'Enabled' : 'Disabled'}
                 </button>
+              </div>
+            )}
+
+            {/* AI Film Director Style Preset & Tier 2 Code Shell Opt-In */}
+            {settings && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-black/[0.08] p-4 space-y-2">
+                  <label
+                    htmlFor="film-style-select"
+                    className="block text-xs font-semibold text-[#1D1D1F]"
+                  >
+                    AI Film Director Style Preset
+                  </label>
+                  <select
+                    id="film-style-select"
+                    aria-label="AI Film Director Style Preset"
+                    value={settings.filmStylePreset ?? 'vox_editorial'}
+                    onChange={(e) =>
+                      void handleFilmStyleChange(e.target.value as FilmStylePreset)
+                    }
+                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="vox_editorial">Vox Editorial</option>
+                    <option value="3blue1brown">3Blue1Brown</option>
+                    <option value="medical_atlas">Medical Atlas</option>
+                  </select>
+                </div>
+
+                <div className="rounded-xl border border-black/[0.08] p-4 flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold text-[#1D1D1F]">
+                      Tier 2 Local Code Shell
+                    </div>
+                    <p className="text-[11px] text-[#6E6E73]">
+                      Opt-in isolated native PTY workspace.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(settings.codeShellOptIn)}
+                    aria-label="Toggle Tier 2 Local Code Shell"
+                    onClick={() => void handleToggleCodeShell()}
+                    className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      settings.codeShellOptIn
+                        ? 'bg-[#0071E3] text-white'
+                        : 'bg-black/[0.07] text-[#424245]'
+                    }`}
+                  >
+                    {settings.codeShellOptIn ? 'Enabled' : 'Disabled'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* LAN GPU-Rig Engine (mTLS / Tailscale) */}
+            {settings && (
+              <div className="rounded-xl border border-black/[0.08] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[#1D1D1F]">
+                    LAN GPU-Rig Engine (mTLS / Tailscale)
+                  </div>
+                  <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
+                    Plaintext LAN tokens rejected
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    aria-label="LAN Engine Mode"
+                    value={lanConfig.mode}
+                    onChange={(e) => {
+                      const mode = e.target.value as LanEngineConfig['mode'];
+                      setLanConfig((prev) => ({
+                        ...prev,
+                        enabled: mode !== 'disabled',
+                        mode,
+                      }));
+                    }}
+                    className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="disabled">Disabled</option>
+                    <option value="tailscale">Tailscale</option>
+                    <option value="mtls">mTLS (Client Cert)</option>
+                  </select>
+                  <input
+                    type="text"
+                    aria-label="LAN Endpoint URL"
+                    value={lanConfig.endpointUrl ?? ''}
+                    onChange={(e) =>
+                      setLanConfig((prev) => ({
+                        ...prev,
+                        endpointUrl: e.target.value || null,
+                      }))
+                    }
+                    placeholder="https://gpu-rig.tailnet.ts.net:8443"
+                    className="sm:col-span-2 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                {lanConfig.mode === 'mtls' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={lanConfig.clientCertPath ?? ''}
+                      onChange={(e) =>
+                        setLanConfig((prev) => ({
+                          ...prev,
+                          clientCertPath: e.target.value || null,
+                        }))
+                      }
+                      placeholder="Client cert path (.pem)"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={lanConfig.clientKeyPath ?? ''}
+                      onChange={(e) =>
+                        setLanConfig((prev) => ({
+                          ...prev,
+                          clientKeyPath: e.target.value || null,
+                        }))
+                      }
+                      placeholder="Client key path (.pem)"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={lanConfig.caCertPath ?? ''}
+                      onChange={(e) =>
+                        setLanConfig((prev) => ({
+                          ...prev,
+                          caCertPath: e.target.value || null,
+                        }))
+                      }
+                      placeholder="CA cert path (.pem)"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#6E6E73]">
+                    {lanValidationMsg ?? 'Validate mTLS or Tailscale HTTPS endpoint.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleValidateLanEndpoint()}
+                    className="rounded-lg bg-[#1D1D1F] px-3 py-1.5 text-xs font-medium text-white hover:bg-black cursor-pointer"
+                  >
+                    Validate LAN Endpoint
+                  </button>
+                </div>
               </div>
             )}
 

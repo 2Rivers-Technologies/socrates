@@ -42,6 +42,7 @@ export const DEFAULT_ARGON2_PARAMS: Argon2Params = {
 
 const VAULT_AAD = Buffer.from('socrates-vault-v1', 'utf8');
 const MIN_PASSPHRASE_LENGTH = 8;
+export const MAX_SECRET_BYTES = 16 * 1024;
 
 interface PassphraseVaultEnvelope {
   version: 1;
@@ -333,6 +334,11 @@ export class VaultService {
     const trimmed = apiKey.trim();
     if (!trimmed) {
       throw new Error('API key cannot be empty.');
+    }
+    if (Buffer.byteLength(trimmed, 'utf8') > MAX_SECRET_BYTES) {
+      throw new Error(
+        `Credential exceeds maximum allowed size of ${MAX_SECRET_BYTES} bytes.`,
+      );
     }
 
     this.secrets[validProvider] = trimmed;

@@ -178,4 +178,101 @@ describe('VaultService (Carbon #7)', () => {
     expect(status.rejectedBasicText).toBe(false);
     expect(status.unlocked).toBe(true);
   });
+
+  it('stores and retrieves vertex_ai Express keys and multi-line ADC JSON (up to 16 KB) across both vault modes', () => {
+    const multiLineAdcJson = JSON.stringify(
+      {
+        type: 'authorized_user',
+        client_id: '1234567890-example.apps.googleusercontent.com',
+        client_secret: 'GOCSPX-example-secret-token',
+        refresh_token: '1//0g-example-refresh-token-value',
+        quota_project_id: 'socrates-demo-vertex-project',
+        universe_domain: 'googleapis.com',
+      },
+      null,
+      2,
+    );
+
+    // 1. Argon2id passphrase vault mode
+    const passphraseDir = makeTempDir();
+    tempDirs.push(passphraseDir);
+
+    const noKeychainAdapter: SafeStorageAdapter = {
+      isEncryptionAvailable: () => false,
+      getSelectedStorageBackend: () => 'unknown',
+      encryptString: () => Buffer.alloc(0),
+      decryptString: () => '',
+    };
+
+    const passVault1 = new VaultService({
+      dataDir: passphraseDir,
+      safeStorage: noKeychainAdapter,
+      argon2Params: FAST_ARGON2,
+    });
+    passVault1.createPassphraseVault('vertex-vault-passphrase');
+    const passStatus = passVault1.setProviderKey('vertex_ai', multiLineAdcJson);
+
+    expect(passStatus.configuredProviders).toContain('vertex_ai');
+    expect(JSON.stringify(passStatus)).not.toContain('GOCSPX-example-secret-token');
+
+    // Reload from disk and unlock
+    const passVault2 = new VaultService({
+      dataDir: passphraseDir,
+      safeStorage: noKeychainAdapter,
+      argon2Params: FAST_ARGON2,
+    });
+    passVault2.unlockPassphraseVault('vertex-vault-passphrase');
+    expect(passVault2.getUnlockedSecretsForCore().vertex_ai).toBe(multiLineAdcJson);
+    expect(JSON.parse(passVault2.getUnlockedSecretsForCore().vertex_ai)).toMatchObject({
+      type: 'authorized_user',
+      quota_project_id: 'socrates-demo-vertex-project',
+    });
+
+    // 2. OS Keychain mode with Express API key and then multi-line ADC JSON up to 16 KB
+    const keychainDir = makeTempDir();
+    tempDirs.push(keychainDir);
+
+    const keychainAdapter: SafeStorageAdapter = {
+      isEncryptionAvailable: () => true,
+      getSelectedStorageBackend: () => 'gnome_libsecret',
+      encryptString: (plain) => Buffer.from(`KC:${plain}`, 'utf8'),
+      decryptString: (buf) => buf.toString('utf8').replace(/^KC:/, ''),
+    };
+
+    const kcVault1 = new VaultService({
+      dataDir: keychainDir,
+      safeStorage: keychainAdapter,
+      argon2Params: FAST_ARGON2,
+    });
+    kcVault1.setProviderKey('vertex_ai', 'AQ.Ab8RN6-vertex-express-key');
+    expect(kcVault1.getUnlockedSecretsForCore().vertex_ai).toBe('AQ.Ab8RN6-vertex-express-key');
+
+    // Replace with large multi-line ADC JSON near 16 KB limit
+    const paddedAdcJson = JSON.stringify(
+      {
+        type: 'authorized_user',
+        client_id: '1234567890-example.apps.googleusercontent.com',
+        client_secret: 'GOCSPX-large-adc-secret',
+        refresh_token: 'r'.repeat(8192),
+        quota_project_id: 'socrates-demo-vertex-project',
+      },
+      null,
+      2,
+    );
+    expect(Buffer.byteLength(paddedAdcJson, 'utf8')).toBeLessThanOrEqual(16 * 1024);
+    kcVault1.setProviderKey('vertex_ai', paddedAdcJson);
+
+    const kcVault2 = new VaultService({
+      dataDir: keychainDir,
+      safeStorage: keychainAdapter,
+      argon2Params: FAST_ARGON2,
+    });
+    expect(kcVault2.getStatus().configuredProviders).toEqual(['vertex_ai']);
+    expect(kcVault2.getUnlockedSecretsForCore().vertex_ai).toBe(paddedAdcJson);
+
+    // Reject oversized (> 16 KB) credentials cleanly
+    expect(() => kcVault2.setProviderKey('vertex_ai', 'x'.repeat(16 * 1024 + 1))).toThrow(
+      /maximum allowed size/i,
+    );
+  });
 });

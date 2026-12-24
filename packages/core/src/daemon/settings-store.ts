@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SttEngineId } from '@socrates/contracts';
+import {
+  LanEngineConfigSchema,
+  type FilmStylePreset,
+  type LanEngineConfig,
+  type SttEngineId,
+} from '@socrates/contracts';
 
 export interface SlotOverrideEntry {
   providerId?: string;
@@ -17,6 +22,11 @@ export interface CoreSettings {
   localLlmModel: string | null;
   sttEngine: SttEngineId;
   mcpEnabled: boolean;
+  filmStylePreset: FilmStylePreset;
+  codeShellOptIn: boolean;
+  vertexProjectId: string | null;
+  vertexLocation: string;
+  lanEngine: LanEngineConfig;
   slotOverrides: Record<string, SlotOverrideEntry>;
 }
 
@@ -25,6 +35,22 @@ const VALID_STT_ENGINES = new Set<SttEngineId>([
   'whisper.cpp',
   'cloud_stt',
 ]);
+
+const VALID_FILM_STYLE_PRESETS = new Set<FilmStylePreset>([
+  'vox_editorial',
+  '3blue1brown',
+  'medical_atlas',
+]);
+
+const DEFAULT_LAN_ENGINE: LanEngineConfig = {
+  enabled: false,
+  mode: 'disabled',
+  endpointUrl: null,
+  clientCertPath: null,
+  clientKeyPath: null,
+  caCertPath: null,
+  rejectPlaintext: true,
+};
 
 const DEFAULT_SETTINGS: CoreSettings = {
   onboardingComplete: false,
@@ -35,8 +61,24 @@ const DEFAULT_SETTINGS: CoreSettings = {
   localLlmModel: null,
   sttEngine: 'parakeet-tdt-0.6b-v3',
   mcpEnabled: false,
+  filmStylePreset: 'vox_editorial',
+  codeShellOptIn: false,
+  vertexProjectId: null,
+  vertexLocation: 'global',
+  lanEngine: { ...DEFAULT_LAN_ENGINE },
   slotOverrides: {},
 };
+
+function sanitizeLanEngine(raw: unknown): LanEngineConfig {
+  const parsed = LanEngineConfigSchema.safeParse(raw);
+  if (!parsed.success) {
+    return { ...DEFAULT_LAN_ENGINE };
+  }
+  return {
+    ...parsed.data,
+    rejectPlaintext: true,
+  };
+}
 
 function sanitizeSlotOverrides(
   raw: unknown,
@@ -77,7 +119,11 @@ export class SettingsStore {
 
   read(): CoreSettings {
     if (!fs.existsSync(this.settingsPath)) {
-      return { ...DEFAULT_SETTINGS, slotOverrides: {} };
+      return {
+        ...DEFAULT_SETTINGS,
+        lanEngine: { ...DEFAULT_LAN_ENGINE },
+        slotOverrides: {},
+      };
     }
     try {
       const raw = fs.readFileSync(this.settingsPath, 'utf8');
@@ -118,10 +164,32 @@ export class SettingsStore {
           typeof parsed.mcpEnabled === 'boolean'
             ? parsed.mcpEnabled
             : DEFAULT_SETTINGS.mcpEnabled,
+        filmStylePreset:
+          typeof parsed.filmStylePreset === 'string' &&
+          VALID_FILM_STYLE_PRESETS.has(parsed.filmStylePreset as FilmStylePreset)
+            ? (parsed.filmStylePreset as FilmStylePreset)
+            : DEFAULT_SETTINGS.filmStylePreset,
+        codeShellOptIn:
+          typeof parsed.codeShellOptIn === 'boolean'
+            ? parsed.codeShellOptIn
+            : DEFAULT_SETTINGS.codeShellOptIn,
+        vertexProjectId:
+          typeof parsed.vertexProjectId === 'string' && parsed.vertexProjectId.trim().length > 0
+            ? parsed.vertexProjectId.trim()
+            : null,
+        vertexLocation:
+          typeof parsed.vertexLocation === 'string' && parsed.vertexLocation.trim().length > 0
+            ? parsed.vertexLocation.trim()
+            : DEFAULT_SETTINGS.vertexLocation,
+        lanEngine: sanitizeLanEngine(parsed.lanEngine),
         slotOverrides: sanitizeSlotOverrides(parsed.slotOverrides),
       };
     } catch {
-      return { ...DEFAULT_SETTINGS, slotOverrides: {} };
+      return {
+        ...DEFAULT_SETTINGS,
+        lanEngine: { ...DEFAULT_LAN_ENGINE },
+        slotOverrides: {},
+      };
     }
   }
 
@@ -151,6 +219,19 @@ export class SettingsStore {
         ? settings.sttEngine
         : DEFAULT_SETTINGS.sttEngine,
       mcpEnabled: Boolean(settings.mcpEnabled),
+      filmStylePreset: VALID_FILM_STYLE_PRESETS.has(settings.filmStylePreset)
+        ? settings.filmStylePreset
+        : DEFAULT_SETTINGS.filmStylePreset,
+      codeShellOptIn: Boolean(settings.codeShellOptIn),
+      vertexProjectId:
+        typeof settings.vertexProjectId === 'string' && settings.vertexProjectId.trim().length > 0
+          ? settings.vertexProjectId.trim()
+          : null,
+      vertexLocation:
+        typeof settings.vertexLocation === 'string' && settings.vertexLocation.trim().length > 0
+          ? settings.vertexLocation.trim()
+          : DEFAULT_SETTINGS.vertexLocation,
+      lanEngine: sanitizeLanEngine(settings.lanEngine),
       slotOverrides: sanitizeSlotOverrides(settings.slotOverrides),
     };
 
@@ -182,6 +263,12 @@ export class SettingsStore {
         patch.localLlmModel !== undefined ? patch.localLlmModel : current.localLlmModel,
       sttEngine: patch.sttEngine ?? current.sttEngine,
       mcpEnabled: patch.mcpEnabled ?? current.mcpEnabled,
+      filmStylePreset: patch.filmStylePreset ?? current.filmStylePreset,
+      codeShellOptIn: patch.codeShellOptIn ?? current.codeShellOptIn,
+      vertexProjectId:
+        patch.vertexProjectId !== undefined ? patch.vertexProjectId : current.vertexProjectId,
+      vertexLocation: patch.vertexLocation ?? current.vertexLocation,
+      lanEngine: patch.lanEngine ?? current.lanEngine,
       slotOverrides: patch.slotOverrides ?? current.slotOverrides,
     });
   }

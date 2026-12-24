@@ -14,6 +14,8 @@ Language models operate on discrete token sequences rather than raw characters o
 
 Byte-level BPE initializes a **256-byte vocabulary** and iteratively merges the most frequent adjacent byte or token pair across the training corpus [^1].
 
+![Interactive BPE & C Systems Code Lab](visuals/bpe-code-lab.lab.json)
+
 Because every UTF-8 string decomposes into bytes `0..255` in the base vocabulary, byte-level BPE guarantees **zero out-of-vocabulary (`<unk>`) tokens** on arbitrary Unicode text [^2].
 
 ## 2. Vocabulary Size Trade-offs

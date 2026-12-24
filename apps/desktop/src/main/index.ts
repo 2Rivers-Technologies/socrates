@@ -5,12 +5,19 @@ import {
   ipcMain,
   MessageChannelMain,
   safeStorage,
+  WebContentsView,
   type WebContents,
 } from 'electron';
+import { z } from 'zod';
 import { ProviderIdSchema, type ProviderId } from '@socrates/contracts';
 import { CoreRendererBridge } from './bridge.js';
 import { CoreSupervisor } from './core-supervisor.js';
 import { VaultService } from './vault.js';
+import {
+  VisualizerViewManager,
+  type WebContentsLike,
+  type WebContentsViewLike,
+} from './visualizer-view-manager.js';
 
 const isSmokeTest = process.env.SOCRATES_SMOKE_TEST === '1';
 const explicitDataDir = process.env.SOCRATES_DATA_DIR;
@@ -28,8 +35,30 @@ if (!(isSmokeTest && explicitDataDir)) {
 let mainWindow: BrowserWindow | null = null;
 let coreSupervisor: CoreSupervisor | null = null;
 let vaultService: VaultService | null = null;
+let visualizerViewManager: VisualizerViewManager | null = null;
 const activeBridges = new Set<CoreRendererBridge>();
 let isShuttingDown = false;
+
+const BoundsRectSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  width: z.number().finite().min(0),
+  height: z.number().finite().min(0),
+});
+
+const MountViz3dSchema = z.object({
+  id: z.string().min(1),
+  plugin: z.enum(['three-cad', 'code-lab']),
+  theme: z.enum(['light', 'dark']).optional(),
+  bounds: BoundsRectSchema,
+});
+
+function createVisualizerViewManager(): VisualizerViewManager {
+  return new VisualizerViewManager({
+    viewFactory: (options) => new WebContentsView(options) as unknown as WebContentsViewLike,
+    messageChannelFactory: () => new MessageChannelMain(),
+  });
+}
 
 function resolveDataDir(): string {
   if (explicitDataDir && explicitDataDir.trim().length > 0) {
@@ -146,6 +175,55 @@ function registerIpcHandlers(dataDir: string): void {
     platform: process.platform,
     dataDir,
   }));
+
+  // Carbon #10: Killable WebContentsView 3D/WASM visualizer host IPC
+  ipcMain.handle('socrates:viz3d:mount', (event, rawOptions: unknown) => {
+    if (!visualizerViewManager) {
+      throw new Error('VisualizerViewManager not initialized.');
+    }
+    const parsed = MountViz3dSchema.parse(rawOptions);
+    const handle = visualizerViewManager.mountView({
+      id: parsed.id,
+      plugin: parsed.plugin,
+      theme: parsed.theme,
+      bounds: parsed.bounds,
+      hostSender: event.sender as unknown as WebContentsLike,
+    });
+    return {
+      id: handle.id,
+      plugin: handle.plugin,
+      theme: handle.theme,
+      bounds: handle.bounds,
+    };
+  });
+
+  ipcMain.handle('socrates:viz3d:bounds', (_event, id: unknown, rawBounds: unknown) => {
+    if (!visualizerViewManager) {
+      throw new Error('VisualizerViewManager not initialized.');
+    }
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      throw new Error('Visualizer view id must be a non-empty string.');
+    }
+    const bounds = BoundsRectSchema.parse(rawBounds);
+    return { ok: visualizerViewManager.updateBounds(id, bounds) };
+  });
+
+  ipcMain.handle('socrates:viz3d:unmount', (_event, id: unknown) => {
+    if (!visualizerViewManager) {
+      throw new Error('VisualizerViewManager not initialized.');
+    }
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      throw new Error('Visualizer view id must be a non-empty string.');
+    }
+    return { ok: visualizerViewManager.unmountView(id) };
+  });
+
+  ipcMain.handle('socrates:viz3d:stats', () => {
+    if (!visualizerViewManager) {
+      throw new Error('VisualizerViewManager not initialized.');
+    }
+    return visualizerViewManager.getRecoveryStats();
+  });
 }
 
 function configureRendererCsp(win: BrowserWindow): void {
@@ -197,6 +275,21 @@ function createMainWindow(): BrowserWindow {
   } else {
     void win.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
+
+  visualizerViewManager?.setParentContainer({
+    addChildView: (view) =>
+      win.contentView.addChildView(view as unknown as Electron.View),
+    removeChildView: (view) =>
+      win.contentView.removeChildView(view as unknown as Electron.View),
+  });
+
+  win.on('closed', () => {
+    visualizerViewManager?.disposeAll();
+    visualizerViewManager?.setParentContainer(null);
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+  });
 
   return win;
 }
@@ -335,6 +428,8 @@ async function shutdownCleanly(): Promise<void> {
   }
   isShuttingDown = true;
 
+  visualizerViewManager?.disposeAll();
+
   for (const bridge of activeBridges) {
     bridge.dispose();
   }
@@ -354,10 +449,11 @@ app.on('second-instance', () => {
   }
 });
 
-// Carbon #10: GPU crash logging and recovery reload
+// Carbon #10: GPU crash logging, WebContentsView teardown/remount, and recovery reload
 app.on('child-process-gone', (_event, details) => {
-  if (details.type === 'GPU') {
+  if (details.type.toLowerCase() === 'gpu') {
     console.error('[Socrates] GPU child process gone:', details.reason, details.exitCode);
+    visualizerViewManager?.handleGpuProcessGone(details);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.reload();
     }
@@ -387,6 +483,7 @@ if (hasSingleInstanceLock) {
         dataDir,
         safeStorage,
       });
+      visualizerViewManager = createVisualizerViewManager();
 
       coreSupervisor = new CoreSupervisor({
         dataDir,

@@ -1052,19 +1052,47 @@ export function readCourseLesson(
   // Resolve referenced visuals (e.g., visuals/foo.svg or visuals/step.json)
   const visuals: CourseLessonView['visuals'] = [];
   const visualRefs = new Set<string>();
-  for (const match of body.matchAll(/(?:visuals\/[A-Za-z0-9_.-]+\.(?:svg|json))/g)) {
+  for (const match of body.matchAll(
+    /(?:visuals\/[A-Za-z0-9_.-]+\.(?:svg|3d\.json|lab\.json|json|glb|gltf|stl|step))/g,
+  )) {
     visualRefs.add(match[0]);
   }
   for (const relVisual of visualRefs) {
     const visualPath = resolveInsidePackage(courseDir, relVisual);
     if (!fs.existsSync(visualPath) || !fs.statSync(visualPath).isFile()) continue;
-    const isSvg = relVisual.endsWith('.svg');
+    const lowerVisual = relVisual.toLowerCase();
+    let kind: CourseLessonView['visuals'][number]['kind'] = 'step-diagram';
+    let mimeType = 'application/json';
+
+    if (lowerVisual.endsWith('.svg')) {
+      kind = 'layered-svg';
+      mimeType = 'image/svg+xml';
+    } else if (lowerVisual.endsWith('.3d.json')) {
+      kind = 'three-cad';
+      mimeType = 'application/json';
+    } else if (lowerVisual.endsWith('.glb')) {
+      kind = 'three-cad';
+      mimeType = 'model/gltf-binary';
+    } else if (lowerVisual.endsWith('.gltf')) {
+      kind = 'three-cad';
+      mimeType = 'model/gltf+json';
+    } else if (lowerVisual.endsWith('.stl')) {
+      kind = 'three-cad';
+      mimeType = 'model/stl';
+    } else if (lowerVisual.endsWith('.step')) {
+      kind = 'three-cad';
+      mimeType = 'application/step';
+    } else if (lowerVisual.endsWith('.lab.json')) {
+      kind = 'code-lab';
+      mimeType = 'application/json';
+    }
+
     const payloadBase64 = fs.readFileSync(visualPath).toString('base64');
     visuals.push({
       id: path.basename(relVisual, path.extname(relVisual)),
-      kind: isSvg ? 'layered-svg' : 'step-diagram',
+      kind,
       title: path.basename(relVisual),
-      mimeType: isSvg ? 'image/svg+xml' : 'application/json',
+      mimeType,
       payloadBase64,
     });
   }

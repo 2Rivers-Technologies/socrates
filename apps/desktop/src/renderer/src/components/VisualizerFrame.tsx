@@ -1,10 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Layers, ListOrdered, Sparkles } from 'lucide-react';
+import {
+  Box,
+  Eye,
+  EyeOff,
+  Layers,
+  ListOrdered,
+  Pause,
+  Play,
+  RotateCcw,
+  Scissors,
+  Sparkles,
+} from 'lucide-react';
 import {
   VisualizerHostController,
   type VisualizerEvent,
   type VisualizerPluginId,
 } from '@socrates/visualizers-sdk';
+import type { CoreRpcClientLike } from '../lib/core-client';
+import { CodeLabPanel } from './CodeLabPanel';
 
 export interface VisualizerFrameProps {
   id?: string;
@@ -13,6 +26,9 @@ export interface VisualizerFrameProps {
   mimeType: string;
   payloadBase64: string;
   theme?: 'light' | 'dark';
+  coreClient?: CoreRpcClientLike;
+  courseId?: string;
+  forceLabelsHidden?: boolean;
 }
 
 function base64ToArrayBuffer(b64: string): ArrayBuffer {
@@ -45,7 +61,22 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   mimeType,
   payloadBase64,
   theme = 'light',
+  coreClient,
+  courseId,
+  forceLabelsHidden = false,
 }) => {
+  if (kind === 'code-lab') {
+    return (
+      <CodeLabPanel
+        title={title}
+        payloadBase64={payloadBase64}
+        coreClient={coreClient}
+        courseId={courseId}
+        theme={theme}
+      />
+    );
+  }
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<VisualizerHostController | null>(null);
 
@@ -53,6 +84,13 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [stepIndex, setStepIndex] = useState(0);
   const [activePart, setActivePart] = useState<string | null>(null);
+
+  // 3D / CAD controls
+  const [sliceEnabled, setSliceEnabled] = useState(false);
+  const [sliceAxis, setSliceAxis] = useState<'x' | 'y' | 'z'>('x');
+  const [slicePosition, setSlicePosition] = useState(0);
+  const [animPlaying, setAnimPlaying] = useState(false);
+  const [animPhase, setAnimPhase] = useState(0);
 
   const stepCount = useMemo(
     () => parseStepCount(kind, payloadBase64),
@@ -90,6 +128,9 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
 
     const bytes = base64ToArrayBuffer(payloadBase64);
     host.load({ bytes, mimeType });
+    if (forceLabelsHidden) {
+      host.toggleLabels(false);
+    }
 
     return () => {
       host.dispose();
@@ -97,7 +138,20 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
     };
   }, [kind, mimeType, payloadBase64, theme]);
 
+  useEffect(() => {
+    if (forceLabelsHidden) {
+      setLabelsVisible(false);
+      hostRef.current?.toggleLabels(false);
+    } else {
+      setLabelsVisible(true);
+      hostRef.current?.toggleLabels(true);
+    }
+  }, [forceLabelsHidden]);
+
+  const effectiveLabelsVisible = forceLabelsHidden ? false : labelsVisible;
+
   const handleToggleLabels = (): void => {
+    if (forceLabelsHidden) return;
     const next = !labelsVisible;
     setLabelsVisible(next);
     hostRef.current?.toggleLabels(next);
@@ -114,6 +168,39 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
     hostRef.current?.setStep(clamped);
   };
 
+  const handleSliceUpdate = (
+    nextEnabled: boolean,
+    nextAxis: 'x' | 'y' | 'z',
+    nextPos: number,
+  ): void => {
+    setSliceEnabled(nextEnabled);
+    setSliceAxis(nextAxis);
+    setSlicePosition(nextPos);
+    hostRef.current?.setSlicePlane(nextAxis, nextPos, nextEnabled);
+  };
+
+  const handleAnimToggle = (): void => {
+    const next = !animPlaying;
+    setAnimPlaying(next);
+    hostRef.current?.setAnimationPhase(animPhase, next);
+  };
+
+  const handleAnimPhaseChange = (nextPhase: number): void => {
+    setAnimPhase(nextPhase);
+    hostRef.current?.setAnimationPhase(nextPhase, animPlaying);
+  };
+
+  const handleResetView = (): void => {
+    hostRef.current?.focusCamera(undefined, 'default');
+  };
+
+  const kindBadge =
+    kind === 'layered-svg'
+      ? 'Layered SVG'
+      : kind === 'three-cad'
+        ? '3D / CAD'
+        : 'Step Diagram';
+
   return (
     <div className="apple-card rounded-2xl overflow-hidden my-5">
       {/* Minimal Controls Bar */}
@@ -121,12 +208,14 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           {kind === 'layered-svg' ? (
             <Layers className="h-3.5 w-3.5 text-[#0071E3] shrink-0" />
+          ) : kind === 'three-cad' ? (
+            <Box className="h-3.5 w-3.5 text-[#0071E3] shrink-0" />
           ) : (
             <ListOrdered className="h-3.5 w-3.5 text-[#0071E3] shrink-0" />
           )}
           <span className="text-xs font-semibold text-[#1D1D1F] truncate">{title}</span>
           <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] font-medium text-[#6E6E73] shrink-0">
-            {kind === 'layered-svg' ? 'Layered SVG' : 'Step Diagram'}
+            {kindBadge}
           </span>
           {activePart && (
             <span className="inline-flex items-center gap-1 rounded-full bg-[#0071E3]/10 px-2 py-0.5 text-[11px] font-medium text-[#0071E3]">
@@ -137,7 +226,7 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          {kind === 'layered-svg' && (
+          {(kind === 'layered-svg' || kind === 'three-cad') && (
             <label className="inline-flex items-center gap-1.5 text-[11px] text-[#6E6E73]">
               <span>Explode</span>
               <input
@@ -150,7 +239,95 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
                 onChange={(e) => handleExplodeChange(Number(e.target.value))}
                 className="w-20 accent-[#0071E3]"
               />
+              {kind === 'three-cad' && (
+                <span className="tabular-nums w-7 text-right">
+                  {Math.round(explodeFactor * 100)}%
+                </span>
+              )}
             </label>
+          )}
+
+          {kind === 'three-cad' && (
+            <>
+              {/* Cutaway Slice Controls */}
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2 py-0.5">
+                <button
+                  type="button"
+                  aria-pressed={sliceEnabled}
+                  onClick={() => handleSliceUpdate(!sliceEnabled, sliceAxis, slicePosition)}
+                  className={`inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer ${
+                    sliceEnabled ? 'text-[#0071E3]' : 'text-[#6E6E73]'
+                  }`}
+                >
+                  <Scissors className="h-3 w-3" />
+                  <span>Cutaway</span>
+                </button>
+                <select
+                  aria-label="Cutaway axis"
+                  value={sliceAxis}
+                  onChange={(e) =>
+                    handleSliceUpdate(
+                      sliceEnabled,
+                      e.target.value as 'x' | 'y' | 'z',
+                      slicePosition,
+                    )
+                  }
+                  className="bg-transparent text-[11px] font-semibold text-[#1D1D1F] focus:outline-none"
+                >
+                  <option value="x">X</option>
+                  <option value="y">Y</option>
+                  <option value="z">Z</option>
+                </select>
+                <input
+                  type="range"
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  value={slicePosition}
+                  aria-label="Cutaway slice position"
+                  onChange={(e) =>
+                    handleSliceUpdate(sliceEnabled, sliceAxis, Number(e.target.value))
+                  }
+                  className="w-16 accent-[#0071E3]"
+                />
+              </div>
+
+              {/* Animation Play/Pause + Phase Scrubber */}
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2 py-0.5">
+                <button
+                  type="button"
+                  aria-label={animPlaying ? 'Pause animation' : 'Play animation'}
+                  onClick={handleAnimToggle}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1D1D1F] cursor-pointer"
+                >
+                  {animPlaying ? (
+                    <Pause className="h-3 w-3 text-[#0071E3]" />
+                  ) : (
+                    <Play className="h-3 w-3 text-[#0071E3]" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={animPhase}
+                  aria-label="Animation phase"
+                  onChange={(e) => handleAnimPhaseChange(Number(e.target.value))}
+                  className="w-16 accent-[#0071E3]"
+                />
+              </div>
+
+              {/* Reset Camera */}
+              <button
+                type="button"
+                onClick={handleResetView}
+                className="inline-flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-[#1D1D1F] hover:bg-black/[0.03] cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset View</span>
+              </button>
+            </>
           )}
 
           {kind === 'step-diagram' && (
@@ -179,20 +356,27 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
 
           <button
             type="button"
-            aria-pressed={!labelsVisible}
+            disabled={forceLabelsHidden}
+            aria-pressed={!effectiveLabelsVisible}
             onClick={handleToggleLabels}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-              !labelsVisible
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-70 ${
+              !effectiveLabelsVisible
                 ? 'bg-[#0071E3] text-white'
                 : 'border border-black/[0.1] bg-white text-[#1D1D1F] hover:bg-black/[0.03]'
             }`}
           >
-            {labelsVisible ? (
+            {effectiveLabelsVisible ? (
               <EyeOff className="h-3 w-3" />
             ) : (
               <Eye className="h-3 w-3" />
             )}
-            <span>{labelsVisible ? 'Strip Labels (Self-Test)' : 'Restore Labels (Self-Test)'}</span>
+            <span>
+              {forceLabelsHidden
+                ? 'Labels Stripped (Defense)'
+                : effectiveLabelsVisible
+                  ? 'Strip Labels (Self-Test)'
+                  : 'Restore Labels (Self-Test)'}
+            </span>
           </button>
         </div>
       </div>
@@ -202,7 +386,9 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
         ref={iframeRef}
         title={title}
         sandbox="allow-scripts"
-        className="w-full h-[340px] border-0 bg-white block"
+        className={`w-full border-0 bg-white block ${
+          kind === 'three-cad' ? 'h-[380px]' : 'h-[340px]'
+        }`}
       />
     </div>
   );

@@ -11,6 +11,10 @@ import type {
   VaultStatus,
 } from '@socrates/contracts';
 import { App } from '../src/renderer/src/App';
+import { CodeLabPanel } from '../src/renderer/src/components/CodeLabPanel';
+import { FilmDirectorModal } from '../src/renderer/src/components/FilmDirectorModal';
+import { LiveVoiceDefenseModal } from '../src/renderer/src/components/LiveVoiceDefenseModal';
+import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel';
 import type { CoreRpcClientLike } from '../src/renderer/src/lib/core-client';
 import type { SocratesDesktopApi } from '../src/renderer/src/types/global';
 
@@ -352,6 +356,312 @@ describe('Desktop UI (M1 Full Workspace)', () => {
       expect(
         screen.getByLabelText('Teacher (Alvar & Socratic) system prompt'),
       ).toBeTruthy();
+    });
+  });
+
+  it('SettingsPanel supports vertex_ai selection and keeps Advanced collapsed until expanded (revealing Film Style Preset, Code Shell Opt-In, and LAN mTLS/Tailscale)', async () => {
+    const vaultStatus: VaultStatus = {
+      mode: 'os_keychain',
+      backend: 'gnome_libsecret',
+      rejectedBasicText: false,
+      hasPassphraseVault: false,
+      unlocked: true,
+      configuredProviders: [],
+    };
+    const desktopApi = createMockDesktopApi(vaultStatus);
+    const fullSettings: AppSettingsSnapshot = {
+      ...SAMPLE_SETTINGS,
+      filmStylePreset: 'vox_editorial',
+      codeShellOptIn: false,
+      vertexProjectId: null,
+      vertexLocation: 'global',
+      lanEngine: {
+        enabled: false,
+        mode: 'disabled',
+        endpointUrl: null,
+        clientCertPath: null,
+        clientKeyPath: null,
+        caCertPath: null,
+        rejectPlaintext: true,
+      },
+    };
+
+    const coreClient: CoreRpcClientLike = {
+      call: vi.fn(async (method: CoreRpcMethod) => {
+        if (method === 'settings.get') return fullSettings;
+        if (method === 'stt.getStatus') {
+          return {
+            engine: 'parakeet-tdt-0.6b-v3' as const,
+            status: 'not_installed' as const,
+            bytesDownloaded: 0,
+            totalBytes: 600_000_000,
+            percent: 0,
+            localPath: null,
+          };
+        }
+        if (method === 'settings.update') return fullSettings;
+        if (method === 'lan.validateEndpoint') {
+          return { valid: false, reason: 'Plaintext http:// rejected', normalizedUrl: null };
+        }
+        throw new Error(`Unexpected method: ${method}`);
+      }) as CoreRpcClientLike['call'],
+    };
+
+    render(
+      <SettingsPanel
+        coreClient={coreClient}
+        desktopApi={desktopApi}
+        vaultStatus={vaultStatus}
+        onVaultStatusChange={vi.fn()}
+        appliedMigrations={['0001_init.sql', '0002_m2.sql']}
+        enginePid={4242}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Select vertex_ai
+    const providerSelect = await screen.findByLabelText('AI Provider');
+    fireEvent.change(providerSelect, { target: { value: 'vertex_ai' } });
+    expect(
+      screen.getByPlaceholderText(/Paste Vertex Express API Key OR User ADC JSON/i),
+    ).toBeTruthy();
+    expect(screen.getByLabelText('Vertex Project ID')).toBeTruthy();
+
+    // Advanced must remain collapsed by default
+    expect(screen.queryByLabelText('AI Film Director Style Preset')).toBeNull();
+    expect(screen.queryByLabelText('Toggle Tier 2 Local Code Shell')).toBeNull();
+    expect(screen.queryByLabelText('LAN Engine Mode')).toBeNull();
+
+    // Expand Advanced
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('AI Film Director Style Preset')).toBeTruthy();
+      expect(screen.getByLabelText('Toggle Tier 2 Local Code Shell')).toBeTruthy();
+      expect(screen.getByLabelText('LAN Engine Mode')).toBeTruthy();
+      expect(screen.getByText(/Plaintext LAN tokens rejected/i)).toBeTruthy();
+    });
+  });
+
+  it('CodeLabPanel runs Python & C code offline, verifies predictionMatched, and shows Socratic hints on errors', async () => {
+    const pyExercise = btoa(
+      JSON.stringify({
+        title: 'Preload Sum Lab',
+        language: 'python',
+        starterCode: 'print(2 + 3)',
+        prompt: 'Compute 2 + 3',
+        requirePrediction: true,
+        testCases: [
+          {
+            id: 't1',
+            name: 'Prints 5',
+            input: '',
+            expectedStdout: '5',
+            hidden: false,
+          },
+        ],
+      }),
+    );
+
+    render(<CodeLabPanel title="Preload Sum Lab" payloadBase64={pyExercise} />);
+
+    // Predict 5 and run Python
+    const predictInput = screen.getByLabelText('Predicted output');
+    fireEvent.change(predictInput, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: /Run & Grade/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Prediction Matched ✓')).toBeTruthy();
+      expect(screen.getByText(/1\/1 passed/i)).toBeTruthy();
+    });
+
+    // Switch to C and run valid C code
+    const langSelect = screen.getByLabelText('Code language');
+    fireEvent.change(langSelect, { target: { value: 'c' } });
+    const editor = screen.getByLabelText('Code editor');
+    fireEvent.change(editor, {
+      target: { value: '#include <stdio.h>\nint main(){ printf("5\\n"); return 0; }' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Run & Grade/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Prediction Matched ✓')).toBeTruthy();
+    });
+
+    // Introduce a syntax error in Python to verify Socratic Error Coach
+    fireEvent.change(langSelect, { target: { value: 'python' } });
+    fireEvent.change(editor, { target: { value: 'if True print(1)' } });
+    fireEvent.click(screen.getByRole('button', { name: /Run & Grade/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Socratic Error Coach')).toBeTruthy();
+    });
+  });
+
+  it('LiveVoiceDefenseModal displays live cents meter & 10-min silence countdown and strips labels in Presentation Defense', async () => {
+    const onLabelsStrippedChange = vi.fn();
+
+    const coreClient: CoreRpcClientLike = {
+      call: vi.fn(async (method: CoreRpcMethod) => {
+        if (method === 'live.startSession') {
+          return {
+            sessionId: 'live-1',
+            courseId: 'course-mir-cardio',
+            conceptId: null,
+            status: 'active' as const,
+            startedAt: '2026-12-17T00:00:00.000Z',
+            lastSpeechAt: '2026-12-17T00:00:00.000Z',
+            elapsedSeconds: 12,
+            silenceSeconds: 0,
+            maxSilenceSeconds: 600,
+            estimatedCents: 3.5,
+            spentMtdUsd: 1.25,
+            monthlyCapUsd: 25,
+            heartbeatCount: 1,
+            autoDisconnectedReason: null,
+            turns: [],
+          };
+        }
+        if (method === 'defense.start') {
+          return {
+            sessionId: 'def-1',
+            courseId: 'course-mir-cardio',
+            lessonUuid: 'lesson-1',
+            visualizerId: 'vis-1',
+            labelsStripped: true,
+            phase: 'presenting' as const,
+            rubricPoints: ['Venous return', 'Sarcomere stretch'],
+            coveredPoints: [],
+            missingPoints: ['Venous return', 'Sarcomere stretch'],
+            learnerPresentation: '',
+            currentQuestion: null,
+            qaTurns: [],
+            scorePercent: 0,
+          };
+        }
+        throw new Error(`Unexpected method: ${method}`);
+      }) as CoreRpcClientLike['call'],
+    };
+
+    render(
+      <LiveVoiceDefenseModal
+        coreClient={coreClient}
+        course={SAMPLE_COURSES[0]}
+        lessonUuid="lesson-1"
+        visualizerId="vis-1"
+        onLabelsStrippedChange={onLabelsStrippedChange}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Live Voice Session/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('live-cents-meter').textContent).toContain('3.5¢');
+      expect(screen.getByTestId('silence-countdown').textContent).toBe('10:00');
+    });
+
+    // Switch to Presentation Defense tab and start defense
+    fireEvent.click(screen.getByRole('button', { name: /Presentation Defense/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start Presentation Defense/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Labels Stripped — Explain From Memory/i)).toBeTruthy();
+      expect(onLabelsStrippedChange).toHaveBeenCalledWith(true);
+    });
+  });
+
+  it('FilmDirectorModal enforces the 3-question post-video anti-illusion gate', async () => {
+    const coreClient: CoreRpcClientLike = {
+      call: vi.fn(async (method: CoreRpcMethod) => {
+        if (method === 'media.compileStoryboard') {
+          return {
+            storyboardId: 'sb-1',
+            courseId: 'course-mir-cardio',
+            lessonUuid: 'lesson-1',
+            title: 'Cardiac Cycle Storyboard',
+            stylePreset: 'vox_editorial' as const,
+            totalDurationSec: 45,
+            beats: [
+              {
+                beatId: 'b1',
+                title: 'Preload Hook',
+                durationSec: 15,
+                layerKind: 'layered-svg-walkthrough' as const,
+                narration: 'Venous return fills the left ventricle.',
+                visualDirective: 'Highlight LV chamber',
+                pauseForCheck: false,
+                estimatedCostUsd: 0,
+              },
+            ],
+            verificationGate: [
+              {
+                id: 'q1',
+                prompt: 'What determines preload?',
+                options: ['End-diastolic volume', 'Aortic pressure'],
+                correctIndex: 0,
+                explanation: 'EDV reflects venous return.',
+              },
+              {
+                id: 'q2',
+                prompt: 'What happens to stroke volume when preload rises?',
+                options: ['Increases', 'Decreases'],
+                correctIndex: 0,
+                explanation: 'Frank-Starling law.',
+              },
+              {
+                id: 'q3',
+                prompt: 'Which phase precedes systole?',
+                options: ['Isovolumetric relaxation', 'Ventricular filling'],
+                correctIndex: 1,
+                explanation: 'Filling sets EDV before systole.',
+              },
+            ],
+            estimatedCloudCostUsd: 0,
+            requiresCostConfirmation: false,
+          };
+        }
+        if (method === 'media.submitGateAnswers') {
+          return {
+            storyboardId: 'sb-1',
+            passed: true,
+            correctCount: 3,
+            totalQuestions: 3,
+            masteryUnlocked: true,
+            feedback: [
+              { questionId: 'q1', correct: true, explanation: 'EDV reflects venous return.' },
+              { questionId: 'q2', correct: true, explanation: 'Frank-Starling law.' },
+              { questionId: 'q3', correct: true, explanation: 'Filling sets EDV before systole.' },
+            ],
+          };
+        }
+        throw new Error(`Unexpected method: ${method}`);
+      }) as CoreRpcClientLike['call'],
+    };
+
+    render(
+      <FilmDirectorModal
+        coreClient={coreClient}
+        course={SAMPLE_COURSES[0]}
+        lessonUuid="lesson-1"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Cardiac Cycle Storyboard')).toBeTruthy();
+      expect(screen.getByText(/1\. What determines preload\?/i)).toBeTruthy();
+    });
+
+    // Answer all 3 questions
+    fireEvent.click(screen.getByLabelText('End-diastolic volume'));
+    fireEvent.click(screen.getByLabelText('Increases'));
+    fireEvent.click(screen.getByLabelText('Ventricular filling'));
+
+    fireEvent.click(screen.getByRole('button', { name: /Verify Mastery Gate/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Mastery Unlocked \(3\/3 correct\)/i)).toBeTruthy();
     });
   });
 });

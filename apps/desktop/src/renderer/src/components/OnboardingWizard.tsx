@@ -51,6 +51,11 @@ const PROVIDER_OPTIONS: { id: ProviderId; label: string; hint: string }[] = [
     label: 'Google Gemini (AI Studio)',
     hint: 'Great for multimodal diagrams & live voice; works with Developer credits.',
   },
+  {
+    id: 'vertex_ai',
+    label: 'Google Vertex AI ($300 Trial / ADC)',
+    hint: 'Supports Vertex Express API Key or pasted User ADC JSON (adc.json).',
+  },
 ];
 
 export interface OnboardingWizardProps {
@@ -77,6 +82,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [providerId, setProviderId] = useState<ProviderId>('opencode_go');
   const [passphrase, setPassphrase] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [vertexProjectId, setVertexProjectId] = useState('');
+  const [vertexLocation, setVertexLocation] = useState('global');
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -113,6 +120,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         const updated = await desktopApi.saveProviderKey(providerId, apiKey.trim());
         onVaultStatusChange(updated);
         setApiKey('');
+      }
+      if (providerId === 'vertex_ai') {
+        await coreClient.call('settings.update', {
+          vertexProjectId: vertexProjectId.trim() || null,
+          vertexLocation: vertexLocation.trim() || 'global',
+        });
       }
       setPassphrase('');
     } catch (err) {
@@ -305,10 +318,35 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="Paste API key (stored encrypted on your device)"
+                  placeholder={
+                    providerId === 'vertex_ai'
+                      ? 'Paste Vertex Express API Key OR User ADC JSON (adc.json)'
+                      : 'Paste API key (stored encrypted on your device)'
+                  }
                   className="w-full rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
                 />
               </div>
+
+              {providerId === 'vertex_ai' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    aria-label="Vertex Project ID"
+                    value={vertexProjectId}
+                    onChange={(e) => setVertexProjectId(e.target.value)}
+                    placeholder="Vertex Project ID (optional)"
+                    className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    aria-label="Vertex Location"
+                    value={vertexLocation}
+                    onChange={(e) => setVertexLocation(e.target.value)}
+                    placeholder="Location (default: global)"
+                    className="rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                  />
+                </div>
+              )}
 
               {vaultError && (
                 <p className="text-xs text-red-600 font-medium">{vaultError}</p>
