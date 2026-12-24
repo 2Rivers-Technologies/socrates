@@ -117,6 +117,52 @@ export const MODEL_CATALOG: readonly CatalogModelEntry[] = [
     notes: 'Opt-in cloud video generation; requires cost preview before dispatch.',
   },
 
+  // Google Vertex AI (Express API Key or User ADC JSON)
+  {
+    providerId: 'vertex_ai',
+    modelId: 'gemini-2.5-flash',
+    displayName: 'Gemini 2.5 Flash (Vertex AI)',
+    burnTier: 'green',
+    supportsWebGrounding: true,
+    estimatedInputUsdPer1M: 0.15,
+    estimatedOutputUsdPer1M: 0.60,
+    supportedSlots: ['tutor_reasoning', 'fast_inline', 'course_builder'],
+    notes: 'Fast Gemini 2.5 Flash billed via Google Cloud Vertex AI credits.',
+  },
+  {
+    providerId: 'vertex_ai',
+    modelId: 'gemini-2.5-pro',
+    displayName: 'Gemini 2.5 Pro (Vertex AI)',
+    burnTier: 'amber',
+    supportsWebGrounding: true,
+    estimatedInputUsdPer1M: 1.25,
+    estimatedOutputUsdPer1M: 10.0,
+    supportedSlots: ['tutor_reasoning', 'course_builder'],
+    notes: 'Deep reasoning Gemini 2.5 Pro billed via Google Cloud Vertex AI credits.',
+  },
+  {
+    providerId: 'vertex_ai',
+    modelId: 'gemini-4-neon',
+    displayName: 'Gemini 4 Neon (Vertex AI)',
+    burnTier: 'green',
+    supportsWebGrounding: true,
+    estimatedInputUsdPer1M: 0.10,
+    estimatedOutputUsdPer1M: 0.40,
+    supportedSlots: ['fast_inline', 'tutor_reasoning', 'course_builder'],
+    notes: 'Low-latency Gemini 4 Neon via Vertex AI with Google Search grounding.',
+  },
+  {
+    providerId: 'vertex_ai',
+    modelId: 'gemini-4-hydrogen',
+    displayName: 'Gemini 4 Hydrogen (Vertex AI)',
+    burnTier: 'amber',
+    supportsWebGrounding: true,
+    estimatedInputUsdPer1M: 1.25,
+    estimatedOutputUsdPer1M: 5.0,
+    supportedSlots: ['tutor_reasoning', 'course_builder'],
+    notes: 'Balanced Gemini 4 Hydrogen reasoning via Vertex AI.',
+  },
+
   // Anthropic
   {
     providerId: 'anthropic',

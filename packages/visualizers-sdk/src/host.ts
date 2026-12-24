@@ -6,12 +6,18 @@
  * attribute, and a dedicated `MessageChannel` so `viz.load` can transfer
  * `ArrayBuffer`s zero-copy.
  */
-import type { VisualizerPluginToHost } from '@socrates/contracts';
+import type { VisualizerHostToPlugin, VisualizerPluginToHost } from '@socrates/contracts';
 import { generateCspNonce, IFRAME_SANDBOX_ATTR } from './nonce-csp.js';
+import { CODE_LAB_PLUGIN_ID, createCodeLabSrcdoc } from './plugins/code-lab.js';
 import { createLayeredSvgSrcdoc, LAYERED_SVG_PLUGIN_ID } from './plugins/layered-svg.js';
 import { createStepDiagramSrcdoc, STEP_DIAGRAM_PLUGIN_ID } from './plugins/step-diagram.js';
+import { createThreeCadSrcdoc, THREE_CAD_PLUGIN_ID } from './plugins/three-cad-viewer.js';
 
-export type VisualizerPluginId = typeof LAYERED_SVG_PLUGIN_ID | typeof STEP_DIAGRAM_PLUGIN_ID;
+export type VisualizerPluginId =
+  | typeof LAYERED_SVG_PLUGIN_ID
+  | typeof STEP_DIAGRAM_PLUGIN_ID
+  | typeof THREE_CAD_PLUGIN_ID
+  | typeof CODE_LAB_PLUGIN_ID;
 
 export type VisualizerTheme = 'light' | 'dark';
 
@@ -66,7 +72,14 @@ export class VisualizerHostController {
   }
 
   private defaultMimeType(): string {
-    return this.plugin === STEP_DIAGRAM_PLUGIN_ID ? 'application/json' : 'image/svg+xml';
+    if (
+      this.plugin === STEP_DIAGRAM_PLUGIN_ID ||
+      this.plugin === THREE_CAD_PLUGIN_ID ||
+      this.plugin === CODE_LAB_PLUGIN_ID
+    ) {
+      return 'application/json';
+    }
+    return 'image/svg+xml';
   }
 
   private buildSrcdoc(nonce: string): string {
@@ -75,6 +88,12 @@ export class VisualizerHostController {
     }
     if (this.plugin === STEP_DIAGRAM_PLUGIN_ID) {
       return createStepDiagramSrcdoc(nonce, this.theme);
+    }
+    if (this.plugin === THREE_CAD_PLUGIN_ID) {
+      return createThreeCadSrcdoc(nonce, this.theme);
+    }
+    if (this.plugin === CODE_LAB_PLUGIN_ID) {
+      return createCodeLabSrcdoc(nonce, this.theme);
     }
     throw new Error(`Unknown visualizer plugin: ${String(this.plugin)}`);
   }
@@ -159,6 +178,26 @@ export class VisualizerHostController {
 
   setStep(stepIndex: number): void {
     this.post({ type: 'viz.setStep', stepIndex });
+  }
+
+  setSlicePlane(axis: 'x' | 'y' | 'z', position: number, enabled: boolean): void {
+    this.post({ type: 'viz.setSlicePlane', axis, position, enabled });
+  }
+
+  setAnimationPhase(phase: number, playing: boolean): void {
+    this.post({ type: 'viz.setAnimationPhase', phase, playing });
+  }
+
+  focusCamera(targetPartId?: string, preset?: string): void {
+    this.post({ type: 'viz.focusCamera', targetPartId, preset });
+  }
+
+  snapshot(width = 800, height = 600): void {
+    this.post({ type: 'viz.snapshot', width, height });
+  }
+
+  runCode(payload: VisualizerHostToPlugin['code.run']): void {
+    this.post({ type: 'code.run', ...payload });
   }
 
   onEvent(handler: VisualizerEventHandler): void {

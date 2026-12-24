@@ -30,6 +30,31 @@ export {
 } from './plugins/step-diagram.js';
 
 export {
+  createThreeCadSrcdoc,
+  THREE_CAD_PLUGIN_ID,
+  type ThreeCadPartDefinition,
+  type ThreeCadSceneDefinition,
+  type ThreeCadShapeKind,
+  type ThreeCadTheme,
+} from './plugins/three-cad-viewer.js';
+
+export {
+  CODE_LAB_PLUGIN_ID,
+  createCodeLabSrcdoc,
+  evaluateSandboxedCode,
+  type CodeLabExerciseDefinition,
+  type CodeLabTheme,
+  type EvaluateSandboxedCodeRequest,
+} from './plugins/code-lab.js';
+
+export {
+  buildBlenderHeadlessCommand,
+  compileBlenderAssetScript,
+  validate3DAssetProvenance,
+  type ProvenanceValidationResult,
+} from './blender-pipeline.js';
+
+export {
   VisualizerHostController,
   type VisualizerEvent,
   type VisualizerEventHandler,

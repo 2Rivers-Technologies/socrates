@@ -38,6 +38,8 @@ export interface ProviderRouterOptions {
   offlineMode?: boolean;
   defaultSecondaryModel?: ProviderModelRef;
   fetchImpl?: FetchImpl;
+  vertexProjectId?: string | null;
+  vertexLocation?: string;
 }
 
 export interface RouterRequestOptions {
@@ -188,7 +190,11 @@ export class ProviderRouter {
     this.getApiKey = options.getApiKey;
     this.fetchImpl = options.fetchImpl;
     this.adapters = {
-      ...createDefaultAdapters(options.fetchImpl),
+      ...createDefaultAdapters({
+        fetchImpl: options.fetchImpl,
+        vertexProjectId: options.vertexProjectId,
+        vertexLocation: options.vertexLocation,
+      }),
       ...(options.adapters ?? {}),
     };
     this.localLlmConfig = options.localLlmConfig ?? null;

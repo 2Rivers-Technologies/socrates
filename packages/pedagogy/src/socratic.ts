@@ -1,9 +1,15 @@
-import type { MasteryLevel, SocraticTutorTurn } from '@socrates/contracts';
+import type {
+  MasteryLevel,
+  MetaphorBreakdown,
+  SocraticTutorTurn,
+} from '@socrates/contracts';
 import { z } from 'zod';
 import {
+  enforceMetaphorBreakdown,
   evaluateEinstellungEscape,
   evaluateMasteryProgression,
   type EinstellungEscapeResult,
+  type MetaphorBreakdownCheckResult,
 } from './heuristics.js';
 
 function isSingleSharpQuestion(text: string): boolean {
@@ -65,6 +71,7 @@ export interface SocraticTurnInput {
   verdict: 'pass' | 'partial' | 'miss';
   turn: SocraticTutorTurn;
   rngValue?: number;
+  metaphorBreakdown?: MetaphorBreakdown | null;
 }
 
 export interface SocraticTurnOutcome {
@@ -75,6 +82,7 @@ export interface SocraticTurnOutcome {
   devilsAdvocateChallenge: boolean;
   syntheticAgainEvent: SocraticSyntheticAgainEvent | null;
   einstellung: EinstellungEscapeResult;
+  metaphorCheck: MetaphorBreakdownCheckResult;
   readyToLevelUp: boolean;
   sleepGateHeld: boolean;
 }
@@ -152,6 +160,14 @@ export class SocraticExamMachine {
       availableMethods: this.availableMethods,
     });
 
+    const metaphorText = [sanitizedTurn.question, sanitizedTurn.explanation]
+      .filter(Boolean)
+      .join(' ');
+    const metaphorCheck = enforceMetaphorBreakdown(
+      metaphorText,
+      input.metaphorBreakdown,
+    );
+
     let readyToLevelUp = false;
     let sleepGateHeld = false;
 
@@ -175,6 +191,7 @@ export class SocraticExamMachine {
       devilsAdvocateChallenge,
       syntheticAgainEvent,
       einstellung,
+      metaphorCheck,
       readyToLevelUp,
       sleepGateHeld,
     };

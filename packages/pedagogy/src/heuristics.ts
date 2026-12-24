@@ -1,4 +1,9 @@
-import type { FsrsRating, MasteryLevel } from '@socrates/contracts';
+import {
+  MetaphorBreakdownSchema,
+  type FsrsRating,
+  type MasteryLevel,
+  type MetaphorBreakdown,
+} from '@socrates/contracts';
 
 // ============================================================================
 // 1. Sleep-Gated Mastery & Overlearning Cap
@@ -294,4 +299,91 @@ export function evaluateKnowledgeCollapse(
     reanchorPrerequisiteIds: [],
     reason: 'standard_mastery_update',
   };
+}
+
+// ============================================================================
+// 5. Metaphor Breakdown Check (M2 Cognitive Heuristic)
+// ============================================================================
+
+const ANALOGY_CUE_REGEX =
+  /\b(like an?|imagine it as|think of it as|metaphor|analogy|similar to)\b/i;
+
+export interface MetaphorBreakdownCheckResult {
+  hasAnalogy: boolean;
+  valid: boolean;
+  breakdown: MetaphorBreakdown | null;
+  warning?: string;
+}
+
+export function detectAnalogyInText(text: string): boolean {
+  const normalized = text.normalize('NFKC').trim();
+  if (!normalized) return false;
+  return ANALOGY_CUE_REGEX.test(normalized);
+}
+
+export function enforceMetaphorBreakdown(
+  text: string,
+  breakdown?: MetaphorBreakdown | null,
+): MetaphorBreakdownCheckResult {
+  const hasAnalogy = detectAnalogyInText(text);
+
+  if (breakdown !== undefined && breakdown !== null) {
+    const trimmedCandidate = {
+      analogy: breakdown.analogy?.trim() ?? '',
+      mapsTo: breakdown.mapsTo?.trim() ?? '',
+      breaksDownWhere: breakdown.breaksDownWhere?.trim() ?? '',
+    };
+    const parsed = MetaphorBreakdownSchema.safeParse(trimmedCandidate);
+    if (!parsed.success) {
+      return {
+        hasAnalogy,
+        valid: false,
+        breakdown: null,
+        warning:
+          'MetaphorBreakdown is incomplete: analogy, mapsTo, and breaksDownWhere must all be non-empty.',
+      };
+    }
+
+    if (
+      parsed.data.breaksDownWhere.toLowerCase() === parsed.data.mapsTo.toLowerCase()
+    ) {
+      return {
+        hasAnalogy,
+        valid: false,
+        breakdown: null,
+        warning:
+          'MetaphorBreakdown breaksDownWhere must explain where the analogy fails compared to the true mechanism, not repeat mapsTo.',
+      };
+    }
+
+    return {
+      hasAnalogy,
+      valid: true,
+      breakdown: parsed.data,
+    };
+  }
+
+  if (hasAnalogy) {
+    return {
+      hasAnalogy: true,
+      valid: false,
+      breakdown: null,
+      warning:
+        'Analogy detected without a MetaphorBreakdown. Explicitly state { analogy, mapsTo, breaksDownWhere } showing where the metaphor breaks down against the true mechanism.',
+    };
+  }
+
+  return {
+    hasAnalogy: false,
+    valid: true,
+    breakdown: null,
+  };
+}
+
+export function buildMetaphorBreakdownPromptInstruction(): string {
+  return [
+    'METAPHOR BREAKDOWN RULE: Whenever you use an analogy or metaphor ("like a", "imagine it as", "think of it as", "similar to"),',
+    'you MUST include a structured MetaphorBreakdown ({ analogy, mapsTo, breaksDownWhere })',
+    'that explicitly states where the metaphor breaks down against the true underlying mechanism.',
+  ].join(' ');
 }

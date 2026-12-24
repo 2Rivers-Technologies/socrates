@@ -1,8 +1,10 @@
-import type { MasteryLevel } from '@socrates/contracts';
+import type { MasteryLevel, MetaphorBreakdown } from '@socrates/contracts';
 import {
   createParkedProblemSnapshot,
+  enforceMetaphorBreakdown,
   evaluateEinstellungEscape,
   type EinstellungEscapeResult,
+  type MetaphorBreakdownCheckResult,
   type ParkedProblemSnapshot,
 } from './heuristics.js';
 
@@ -395,6 +397,13 @@ export class AlvarSessionMachine {
         availableMethods: this.availableMethods,
       }),
     };
+  }
+
+  public validateTeachExplanation(
+    explanationText: string,
+    breakdown?: MetaphorBreakdown | null,
+  ): MetaphorBreakdownCheckResult {
+    return enforceMetaphorBreakdown(explanationText, breakdown);
   }
 
   public parkCurrentStep(reason?: string): {

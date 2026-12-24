@@ -4,24 +4,33 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { LiveVoiceSessionStateSchema } from '@socrates/contracts';
 import {
   AnthropicAdapter,
   BudgetCapExceededError,
+  createDefaultAdapters,
   createOpenRouterAdapter,
   DEFAULT_ROLE_SLOTS,
   detectCaptchaOrBlock,
   GeminiAdapter,
   getDefaultSystemPrompt,
   getEffectiveSystemPrompt,
+  LiveDuplexManager,
+  LiveSessionInactiveError,
+  MAX_LIVE_SILENCE_SECONDS,
   MODEL_CATALOG,
+  ProviderAuthError,
+  ProviderBadRequestError,
   ProviderNetworkError,
   ProviderRouter,
   QuotaExhaustedError,
   resolveRoleSlots,
   runGroundedSearch,
+  SILENCE_AUTO_DISCONNECT_REASON,
   SpendBudgetGate,
   SttChecksumError,
   SttManager,
+  VertexAiAdapter,
   type LlmAdapter,
   type LlmRequest,
 } from '../src/index.js';
@@ -567,5 +576,373 @@ describe('SttManager (Lazy Local STT)', () => {
 
     const files = await readdir(manager.getModelDir('whisper.cpp'));
     expect(files).toEqual([]);
+  });
+});
+
+describe('VertexAiAdapter (Express API Key + User ADC JSON)', () => {
+  it('registers vertex_ai in createDefaultAdapters and exposes vertex_ai models in MODEL_CATALOG', () => {
+    const adapters = createDefaultAdapters({
+      vertexProjectId: 'my-gcp-project',
+      vertexLocation: 'us-central1',
+    });
+    expect(adapters.vertex_ai).toBeInstanceOf(VertexAiAdapter);
+
+    const vertexModels = MODEL_CATALOG.filter((m) => m.providerId === 'vertex_ai');
+    expect(vertexModels.length).toBeGreaterThanOrEqual(4);
+    expect(vertexModels.some((m) => m.modelId === 'gemini-2.5-flash')).toBe(true);
+    expect(vertexModels.some((m) => m.modelId === 'gemini-2.5-pro')).toBe(true);
+    expect(vertexModels.some((m) => m.modelId === 'gemini-4-neon')).toBe(true);
+    expect(vertexModels.some((m) => m.modelId === 'gemini-4-hydrogen')).toBe(true);
+  });
+
+  it('supports Vertex Express API Key with Google Search grounding, JSON mode, systemInstruction, and usage', async () => {
+    let capturedUrl = '';
+    let capturedBody: Record<string, unknown> = {};
+    let capturedHeaders: Record<string, string> = {};
+
+    const vertex = new VertexAiAdapter({
+      fetchImpl: async (input, init) => {
+        capturedUrl = String(input);
+        capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: { parts: [{ text: '{"answer":"Frank-Starling"}' }] },
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      web: {
+                        uri: 'https://physio.example.edu/starling',
+                        title: 'Starling Mechanism',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 42,
+              candidatesTokenCount: 18,
+              totalTokenCount: 60,
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const res = await vertex.complete(
+      {
+        modelId: 'gemini-2.5-flash',
+        systemPrompt: 'You are a concise tutor.',
+        messages: [{ role: 'user', content: 'Explain preload in JSON.' }],
+        webGrounding: true,
+        responseFormat: 'json',
+        temperature: 0.2,
+        maxTokens: 256,
+      },
+      'AQ.express-api-key-123',
+    );
+
+    expect(capturedUrl).toBe(
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=AQ.express-api-key-123',
+    );
+    expect(capturedHeaders.authorization).toBeUndefined();
+    expect(capturedBody.tools).toEqual([{ google_search: {} }]);
+    expect(capturedBody.systemInstruction).toEqual({
+      parts: [{ text: 'You are a concise tutor.' }],
+    });
+    expect(capturedBody.generationConfig).toEqual({
+      temperature: 0.2,
+      maxOutputTokens: 256,
+      responseMimeType: 'application/json',
+    });
+    expect(res.providerId).toBe('vertex_ai');
+    expect(res.modelId).toBe('gemini-2.5-flash');
+    expect(res.text).toBe('{"answer":"Frank-Starling"}');
+    expect(res.usage).toEqual({
+      inputTokens: 42,
+      outputTokens: 18,
+      totalTokens: 60,
+    });
+    expect(res.citations).toEqual([
+      {
+        url: 'https://physio.example.edu/starling',
+        title: 'Starling Mechanism',
+      },
+    ]);
+  });
+
+  it('supports User ADC JSON: OAuth2 refresh exchange, in-memory token caching, x-goog-user-project, and global vs regional endpoints', async () => {
+    let now = 1_700_000_000_000;
+    let tokenExchangeCalls = 0;
+    const apiUrls: string[] = [];
+    const apiHeadersList: Array<Record<string, string>> = [];
+
+    const mockFetch = async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        tokenExchangeCalls++;
+        const form = new URLSearchParams(String(init?.body ?? ''));
+        expect(form.get('grant_type')).toBe('refresh_token');
+        expect(form.get('client_id')).toBe('test-client-id');
+        expect(form.get('client_secret')).toBe('test-client-secret');
+        expect(form.get('refresh_token')).toBe('test-refresh-token');
+        return new Response(
+          JSON.stringify({
+            access_token: `ya29.token-${tokenExchangeCalls}`,
+            expires_in: 3600,
+          }),
+          { status: 200 },
+        );
+      }
+
+      apiUrls.push(url);
+      apiHeadersList.push((init?.headers as Record<string, string>) ?? {});
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Vertex ADC reply' }] } }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+        }),
+        { status: 200 },
+      );
+    };
+
+    const adcJson = JSON.stringify({
+      client_id: 'test-client-id',
+      client_secret: 'test-client-secret',
+      refresh_token: 'test-refresh-token',
+      quota_project_id: 'socrates-quota-proj',
+    });
+
+    // Global endpoint (default location = 'global')
+    const globalAdapter = new VertexAiAdapter({
+      fetchImpl: mockFetch as typeof fetch,
+      nowMs: () => now,
+    });
+
+    const r1 = await globalAdapter.complete(
+      { modelId: 'gemini-4-neon', messages: [{ role: 'user', content: 'Call 1' }] },
+      adcJson,
+    );
+    expect(r1.text).toBe('Vertex ADC reply');
+    expect(tokenExchangeCalls).toBe(1);
+    expect(apiUrls[0]).toBe(
+      'https://aiplatform.googleapis.com/v1/projects/socrates-quota-proj/locations/global/publishers/google/models/gemini-4-neon:generateContent',
+    );
+    expect(apiHeadersList[0].authorization).toBe('Bearer ya29.token-1');
+    expect(apiHeadersList[0]['x-goog-user-project']).toBe('socrates-quota-proj');
+
+    // Second call 100s later -> cached token reused (no second OAuth2 exchange)
+    now += 100_000;
+    await globalAdapter.complete(
+      { modelId: 'gemini-4-neon', messages: [{ role: 'user', content: 'Call 2' }] },
+      adcJson,
+    );
+    expect(tokenExchangeCalls).toBe(1);
+    expect(apiHeadersList[1].authorization).toBe('Bearer ya29.token-1');
+
+    // Advance within 60s of expiry -> refreshes token
+    now += 3_450_000; // total elapsed = 3,550s (> 3,540s)
+    await globalAdapter.complete(
+      { modelId: 'gemini-4-neon', messages: [{ role: 'user', content: 'Call 3' }] },
+      adcJson,
+    );
+    expect(tokenExchangeCalls).toBe(2);
+    expect(apiHeadersList[2].authorization).toBe('Bearer ya29.token-2');
+
+    // Regional endpoint when location !== 'global'
+    const regionalAdapter = new VertexAiAdapter({
+      projectId: 'explicit-proj-99',
+      location: 'europe-west4',
+      fetchImpl: mockFetch as typeof fetch,
+      nowMs: () => now,
+    });
+
+    await regionalAdapter.complete(
+      { modelId: 'gemini-2.5-pro', messages: [{ role: 'user', content: 'Regional' }] },
+      adcJson,
+    );
+    expect(apiUrls[3]).toBe(
+      'https://europe-west4-aiplatform.googleapis.com/v1/projects/explicit-proj-99/locations/europe-west4/publishers/google/models/gemini-2.5-pro:generateContent',
+    );
+
+    // Fallback to publishers endpoint when no projectId is configured or in ADC JSON
+    const adcNoProject = JSON.stringify({
+      client_id: 'test-client-id',
+      client_secret: 'test-client-secret',
+      refresh_token: 'test-refresh-token',
+    });
+    const noProjAdapter = new VertexAiAdapter({
+      fetchImpl: mockFetch as typeof fetch,
+      nowMs: () => now,
+    });
+    await noProjAdapter.complete(
+      { modelId: 'gemini-2.5-flash', messages: [{ role: 'user', content: 'No project' }] },
+      adcNoProject,
+    );
+    expect(apiUrls[4]).toBe(
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent',
+    );
+    expect(apiHeadersList[4]['x-goog-user-project']).toBeUndefined();
+  });
+
+  it('classifies Vertex AI HTTP errors properly (429, 401, 503, 400)', async () => {
+    const makeAdapter = (status: number, body: string) =>
+      new VertexAiAdapter({
+        fetchImpl: async () => new Response(body, { status }),
+      });
+
+    const req: LlmRequest = {
+      modelId: 'gemini-2.5-flash',
+      messages: [{ role: 'user', content: 'test' }],
+    };
+
+    await expect(
+      makeAdapter(429, '{"error":"RESOURCE_EXHAUSTED"}').complete(req, 'key'),
+    ).rejects.toBeInstanceOf(QuotaExhaustedError);
+    await expect(
+      makeAdapter(401, '{"error":"UNAUTHENTICATED"}').complete(req, 'key'),
+    ).rejects.toBeInstanceOf(ProviderAuthError);
+    await expect(
+      makeAdapter(503, '{"error":"UNAVAILABLE"}').complete(req, 'key'),
+    ).rejects.toBeInstanceOf(ProviderNetworkError);
+    await expect(
+      makeAdapter(400, '{"error":"INVALID_ARGUMENT"}').complete(req, 'key'),
+    ).rejects.toBeInstanceOf(ProviderBadRequestError);
+  });
+});
+
+describe('LiveDuplexManager (Invariant #9 + Carbon #12)', () => {
+  it('accrues live cents meter with 15s idempotent spend heartbeats and resets silence on utterance', async () => {
+    const recordedKeys: string[] = [];
+    const gate = new SpendBudgetGate({
+      monthlyCapUsd: 5.0,
+      onRecordSpend: (e) => {
+        if (e.idempotencyKey) {
+          recordedKeys.push(e.idempotencyKey);
+        }
+      },
+    });
+
+    const manager = new LiveDuplexManager({
+      budgetGate: gate,
+      usdPerMinute: 0.04, // $0.01 (1 cent) per 15s heartbeat
+    });
+
+    const started = manager.startSession({
+      sessionId: 'sess-1',
+      courseId: 'course-cardio',
+      conceptId: 'preload',
+      maxSilenceSeconds: 9999, // must be hard-capped to 600s
+    });
+    expect(LiveVoiceSessionStateSchema.parse(started)).toBeTruthy();
+    expect(started.status).toBe('active');
+    expect(started.maxSilenceSeconds).toBe(MAX_LIVE_SILENCE_SECONDS);
+    expect(started.estimatedCents).toBe(0);
+
+    // First 15s heartbeat
+    const hb1 = manager.tickHeartbeat('sess-1', 15);
+    expect(hb1.heartbeatCount).toBe(1);
+    expect(hb1.elapsedSeconds).toBe(15);
+    expect(hb1.silenceSeconds).toBe(15);
+    expect(hb1.estimatedCents).toBeCloseTo(1.0, 4);
+    expect(hb1.spentMtdUsd).toBeCloseTo(0.01, 6);
+    expect(recordedKeys).toEqual(['live:sess-1:hb:1']);
+
+    // Idempotent replay of heartbeat #1 must NOT double-charge
+    const hb1Dup = manager.tickHeartbeat('sess-1', 15, 1);
+    expect(hb1Dup.heartbeatCount).toBe(1);
+    expect(hb1Dup.estimatedCents).toBeCloseTo(1.0, 4);
+    expect(hb1Dup.spentMtdUsd).toBeCloseTo(0.01, 6);
+    expect(recordedKeys).toEqual(['live:sess-1:hb:1']);
+
+    // Learner speaks an analogy -> silenceSeconds resets to 0 & MetaphorBreakdown attached
+    const afterSpeech = await manager.sendUtterance(
+      'sess-1',
+      'Think of the heart like a pump pushing water through pipes.',
+    );
+    expect(LiveVoiceSessionStateSchema.parse(afterSpeech)).toBeTruthy();
+    expect(afterSpeech.silenceSeconds).toBe(0);
+    expect(afterSpeech.turns).toHaveLength(2);
+    expect(afterSpeech.turns[0].role).toBe('learner');
+    expect(afterSpeech.turns[1].role).toBe('tutor');
+    expect(afterSpeech.turns[1].metaphorBreakdown).toBeTruthy();
+    expect(afterSpeech.turns[1].metaphorBreakdown?.breaksDownWhere.length).toBeGreaterThan(10);
+
+    const ended = manager.endSession('sess-1', 'Learner finished');
+    expect(ended.status).toBe('ended');
+    expect(ended.autoDisconnectedReason).toBe('Learner finished');
+  });
+
+  it('hard auto-disconnects at 600s (10 minutes) of silence and refuses further utterances', async () => {
+    const gate = new SpendBudgetGate({ monthlyCapUsd: 10.0 });
+    const manager = new LiveDuplexManager({
+      budgetGate: gate,
+      usdPerMinute: 0.04,
+    });
+
+    const session = manager.startSession({ sessionId: 'sess-silence' });
+    expect(session.maxSilenceSeconds).toBe(600);
+
+    // 39 heartbeats * 15s = 585s -> still active
+    let state = session;
+    for (let i = 0; i < 39; i++) {
+      state = manager.tickHeartbeat('sess-silence', 15);
+    }
+    expect(state.silenceSeconds).toBe(585);
+    expect(state.status).toBe('active');
+
+    // 40th heartbeat -> 600s silence -> hard auto-disconnect
+    const disconnected = manager.tickHeartbeat('sess-silence', 15);
+    expect(LiveVoiceSessionStateSchema.parse(disconnected)).toBeTruthy();
+    expect(disconnected.silenceSeconds).toBe(600);
+    expect(disconnected.status).toBe('auto_disconnected_silence');
+    expect(disconnected.autoDisconnectedReason).toBe(SILENCE_AUTO_DISCONNECT_REASON);
+
+    // Further utterances must be refused
+    await expect(
+      manager.sendUtterance('sess-silence', 'Are you still there?'),
+    ).rejects.toBeInstanceOf(LiveSessionInactiveError);
+
+    // Further heartbeats do not accrue additional spend
+    const spendBefore = disconnected.spentMtdUsd;
+    const afterExtraTick = manager.tickHeartbeat('sess-silence', 15);
+    expect(afterExtraTick.spentMtdUsd).toBe(spendBefore);
+    expect(afterExtraTick.heartbeatCount).toBe(40);
+  });
+
+  it('transitions to budget_capped and terminates cleanly when heartbeat exceeds monthlyCapUsd', async () => {
+    const gate = new SpendBudgetGate({ monthlyCapUsd: 0.025 });
+    const manager = new LiveDuplexManager({
+      budgetGate: gate,
+      usdPerMinute: 0.04, // $0.01 per 15s heartbeat
+    });
+
+    manager.startSession({ sessionId: 'sess-cap' });
+
+    const hb1 = manager.tickHeartbeat('sess-cap', 15); // $0.01
+    expect(hb1.status).toBe('active');
+    expect(hb1.spentMtdUsd).toBeCloseTo(0.01, 6);
+
+    const hb2 = manager.tickHeartbeat('sess-cap', 15); // $0.02
+    expect(hb2.status).toBe('active');
+    expect(hb2.spentMtdUsd).toBeCloseTo(0.02, 6);
+
+    // 3rd heartbeat would need $0.03 > $0.025 cap -> budget_capped
+    const hb3 = manager.tickHeartbeat('sess-cap', 15);
+    expect(LiveVoiceSessionStateSchema.parse(hb3)).toBeTruthy();
+    expect(hb3.status).toBe('budget_capped');
+    expect(hb3.spentMtdUsd).toBeCloseTo(0.02, 6);
+    expect(hb3.autoDisconnectedReason).toBeTruthy();
+
+    await expect(
+      manager.sendUtterance('sess-cap', 'One more question'),
+    ).rejects.toBeInstanceOf(LiveSessionInactiveError);
   });
 });
