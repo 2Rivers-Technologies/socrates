@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FilmStylePresetSchema, LanEngineConfigSchema, MetaphorBreakdownSchema } from './m2.js';
 
 // ============================================================================
 // Grounding Gate, Course Packages, FSRS & Backups (M1 Slice 2)
@@ -46,7 +47,7 @@ export const CourseLessonViewSchema = z.object({
   visuals: z.array(
     z.object({
       id: z.string(),
-      kind: z.enum(['layered-svg', 'step-diagram']),
+      kind: z.enum(['layered-svg', 'step-diagram', 'three-cad', 'code-lab']),
       title: z.string(),
       mimeType: z.string(),
       payloadBase64: z.string(),
@@ -207,6 +208,19 @@ export const AppSettingsSnapshotSchema = z.object({
   sttEngine: SttEngineIdSchema,
   mcpEnabled: z.boolean(),
   mcpPort: z.number().int().positive().nullable(),
+  filmStylePreset: FilmStylePresetSchema.default('vox_editorial'),
+  codeShellOptIn: z.boolean().default(false),
+  vertexProjectId: z.string().nullable().default(null),
+  vertexLocation: z.string().default('global'),
+  lanEngine: LanEngineConfigSchema.default({
+    enabled: false,
+    mode: 'disabled',
+    endpointUrl: null,
+    clientCertPath: null,
+    clientKeyPath: null,
+    caCertPath: null,
+    rejectPlaintext: true,
+  }),
   roleSlots: z.array(RoleSlotSettingsSchema),
 });
 export type AppSettingsSnapshot = z.infer<typeof AppSettingsSnapshotSchema>;
@@ -242,6 +256,7 @@ export const StudyTurnResponseSchema = z.object({
   knowledgeCollapseProtected: z.boolean(),
   devilsAdvocateChallenge: z.boolean(),
   consecutiveMisses: z.number().int().nonnegative(),
+  metaphorBreakdown: MetaphorBreakdownSchema.nullable().optional(),
   citations: z
     .array(
       z.object({

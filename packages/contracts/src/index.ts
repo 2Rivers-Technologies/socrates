@@ -92,7 +92,15 @@ export interface SocraticTutorTurn {
 // ============================================================================
 // 5. Universal Visualizer Plugin RPC (MessageChannelMain Zero-Copy ArrayBuffers)
 // ============================================================================
-export type VisualizerCapability = 'labels' | 'explode' | 'steps' | '3d' | 'parts';
+export type VisualizerCapability =
+  | 'labels'
+  | 'explode'
+  | 'steps'
+  | '3d'
+  | 'parts'
+  | 'slice'
+  | 'animation'
+  | 'code_exec';
 
 export interface VisualizerHostToPlugin {
   'viz.load': {
@@ -104,9 +112,18 @@ export interface VisualizerHostToPlugin {
   'viz.toggleLabels': { visible: boolean; partIds?: string[] };
   'viz.highlightPart': { partId: string; color?: string; pulse?: boolean };
   'viz.explode': { factor: number };
+  'viz.setSlicePlane': { axis: 'x' | 'y' | 'z'; position: number; enabled: boolean };
+  'viz.setAnimationPhase': { phase: number; playing: boolean };
   'viz.setStep': { stepIndex: number };
   'viz.focusCamera': { targetPartId?: string; preset?: string };
   'viz.snapshot': { width: number; height: number };
+  'code.run': {
+    language: 'python' | 'c' | 'cpp' | 'sql' | 'javascript';
+    code: string;
+    stdin?: string;
+    predictedOutput?: string;
+    timeoutMs?: number;
+  };
 }
 
 export interface VisualizerPluginToHost {
@@ -120,8 +137,20 @@ export interface VisualizerPluginToHost {
     stepIndex?: number;
     explodeFactor?: number;
     labelsVisible?: boolean;
+    slicePosition?: number;
+    animationPhase?: number;
+  };
+  'code.runResult': {
+    ok: boolean;
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+    durationMs: number;
+    timedOut?: boolean;
+    predictionMatched?: boolean | null;
   };
 }
 
 export * from './ipc.js';
 export * from './m1.js';
+export * from './m2.js';

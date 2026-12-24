@@ -10,18 +10,19 @@
   ],
   "scripts": {
     "verify:schema": "bash packages/core/tests/verify-schema.sh",
-    "dev": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:core && npm --workspace @socrates/desktop run dev",
+    "dev": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:media && npm run build:core && npm --workspace @socrates/desktop run dev",
     "build:contracts": "npm --workspace @socrates/contracts run build",
     "build:providers": "npm --workspace @socrates/providers run build",
     "build:pedagogy": "npm --workspace @socrates/pedagogy run build",
     "build:visualizers": "npm --workspace @socrates/visualizers-sdk run build",
+    "build:media": "npm --workspace @socrates/media-director run build",
     "build:core": "npm --workspace @socrates/core run build",
     "build:desktop": "npm --workspace @socrates/desktop run build",
-    "build": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:core && npm run build:desktop",
-    "typecheck": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm --workspace @socrates/core run typecheck && npm --workspace @socrates/desktop run typecheck",
+    "build": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:media && npm run build:core && npm run build:desktop",
+    "typecheck": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:media && npm --workspace @socrates/core run typecheck && npm --workspace @socrates/desktop run typecheck",
     "test:unit": "vitest run",
     "test:smoke": "node apps/desktop/scripts/smoke-test.mjs",
-    "test": "npm run verify:schema && npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:core && npm run test:unit"
+    "test": "npm run verify:schema && npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:media && npm run build:core && npm run test:unit"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

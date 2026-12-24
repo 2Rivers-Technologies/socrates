@@ -12,6 +12,22 @@ import {
   StudyModeSchema,
   StudyTurnResponseSchema,
 } from './m1.js';
+import {
+  ExtractedMasteryProposalSchema,
+  FilmStoryboardSchema,
+  FilmStylePresetSchema,
+  LanEngineConfigSchema,
+  LiveVoiceSessionStateSchema,
+  PaperBridgeStatusSchema,
+  PaperSnapshotSchema,
+  PdfCalibrationResultSchema,
+  PostVideoGateResultSchema,
+  PresentationDefenseStateSchema,
+  RegistryCourseEntrySchema,
+  RegistryLintReportSchema,
+  ShellExecResultSchema,
+  ShellPolicySchema,
+} from './m2.js';
 
 /**
  * Shared IPC & RPC protocol contracts between:
@@ -28,6 +44,7 @@ export const ProviderIdSchema = z.enum([
   'opencode_go',
   'openrouter',
   'gemini',
+  'vertex_ai',
   'anthropic',
   'openai_compatible',
 ]);
@@ -437,6 +454,11 @@ export const CoreRpcSchemas = {
       localLlmModel: z.string().nullable().optional(),
       sttEngine: SttEngineIdSchema.optional(),
       mcpEnabled: z.boolean().optional(),
+      filmStylePreset: FilmStylePresetSchema.optional(),
+      codeShellOptIn: z.boolean().optional(),
+      vertexProjectId: z.string().nullable().optional(),
+      vertexLocation: z.string().optional(),
+      lanEngine: LanEngineConfigSchema.optional(),
       slotOverride: z
         .object({
           slot: ProviderRoleSlotSchema,
@@ -459,6 +481,210 @@ export const CoreRpcSchemas = {
   'stt.cancelDownload': {
     params: z.object({}).default({}),
     result: SttDownloadStateSchema,
+  },
+
+  // --- M2: Live Voice Tutor, Presentation Defense, Post-Call Graph Extractor ---
+  'live.startSession': {
+    params: z.object({
+      courseId: z.string().optional(),
+      conceptId: z.string().optional(),
+      maxSilenceSeconds: z.number().int().positive().max(600).default(600),
+    }),
+    result: LiveVoiceSessionStateSchema,
+  },
+  'live.sendUtterance': {
+    params: z.object({
+      sessionId: z.string().min(1),
+      transcript: z.string().min(1),
+      includeAnalogyCheck: z.boolean().default(true),
+    }),
+    result: LiveVoiceSessionStateSchema,
+  },
+  'live.tickHeartbeat': {
+    params: z.object({
+      sessionId: z.string().min(1),
+      silenceDeltaSeconds: z.number().nonnegative().default(15),
+    }),
+    result: LiveVoiceSessionStateSchema,
+  },
+  'live.endSession': {
+    params: z.object({
+      sessionId: z.string().min(1),
+      reason: z.string().optional(),
+    }),
+    result: LiveVoiceSessionStateSchema,
+  },
+  'live.getSession': {
+    params: z.object({ sessionId: z.string().min(1) }),
+    result: LiveVoiceSessionStateSchema,
+  },
+  'defense.start': {
+    params: z.object({
+      courseId: z.string().min(1),
+      lessonUuid: z.string().optional(),
+      visualizerId: z.string().optional(),
+      rubricPoints: z.array(z.string().min(1)).optional(),
+    }),
+    result: PresentationDefenseStateSchema,
+  },
+  'defense.submitPresentation': {
+    params: z.object({
+      sessionId: z.string().min(1),
+      transcript: z.string().min(1),
+    }),
+    result: PresentationDefenseStateSchema,
+  },
+  'defense.submitAnswer': {
+    params: z.object({
+      sessionId: z.string().min(1),
+      answer: z.string().min(1),
+    }),
+    result: PresentationDefenseStateSchema,
+  },
+  'extractor.extractFromTranscript': {
+    params: z.object({
+      sessionId: z.string().min(1),
+      courseId: z.string().optional(),
+      transcript: z.string().min(1),
+    }),
+    result: z.object({
+      proposals: z.array(ExtractedMasteryProposalSchema),
+    }),
+  },
+  'extractor.listPending': {
+    params: z.object({}).default({}),
+    result: z.object({
+      proposals: z.array(ExtractedMasteryProposalSchema),
+    }),
+  },
+  'extractor.resolveProposal': {
+    params: z.object({
+      proposalId: z.string().min(1),
+      decision: z.enum(['approve', 'reject']),
+    }),
+    result: ExtractedMasteryProposalSchema,
+  },
+
+  // --- M2: Phone-over-Paper Bridge (Carbon #6) ---
+  'paper.getStatus': {
+    params: z.object({}).default({}),
+    result: PaperBridgeStatusSchema,
+  },
+  'paper.startBridge': {
+    params: z.object({ enableLocalHttpsCa: z.boolean().default(false) }).default({ enableLocalHttpsCa: false }),
+    result: PaperBridgeStatusSchema,
+  },
+  'paper.stopBridge': {
+    params: z.object({}).default({}),
+    result: PaperBridgeStatusSchema,
+  },
+  'paper.listSnapshots': {
+    params: z.object({}).default({}),
+    result: z.object({
+      snapshots: z.array(PaperSnapshotSchema),
+    }),
+  },
+  'paper.submitSnapshot': {
+    params: z.object({
+      source: z.enum(['continuity_camera', 'lan_qr_http', 'lan_webrtc']),
+      mimeType: z.string().min(1),
+      bytesBase64: z.string().min(1),
+      label: z.string().optional(),
+    }),
+    result: PaperSnapshotSchema,
+  },
+
+  // --- M2: Two-Tier Code Lab (Tier 2 Opt-In Native PTY Shell) ---
+  'shell.getPolicy': {
+    params: z.object({}).default({}),
+    result: ShellPolicySchema,
+  },
+  'shell.setOptIn': {
+    params: z.object({ enabled: z.boolean() }),
+    result: ShellPolicySchema,
+  },
+  'shell.execCommand': {
+    params: z.object({
+      courseId: z.string().min(1),
+      command: z.string().min(1),
+      timeoutMs: z.number().int().positive().max(30_000).default(10_000),
+      userConfirmed: z.boolean(),
+    }),
+    result: ShellExecResultSchema,
+  },
+  'shell.resetWorkspace': {
+    params: z.object({ courseId: z.string().min(1) }),
+    result: z.object({ reset: z.literal(true), cwd: z.string() }),
+  },
+
+  // --- M2: AI Film Director & Cross-Edition PDF Calibration & LAN Engine ---
+  'media.listStoryboards': {
+    params: z.object({ courseId: z.string().min(1) }),
+    result: z.object({
+      storyboards: z.array(FilmStoryboardSchema),
+    }),
+  },
+  'media.compileStoryboard': {
+    params: z.object({
+      courseId: z.string().min(1),
+      lessonUuid: z.string().optional(),
+      stylePreset: FilmStylePresetSchema.optional(),
+      includeCinematicHook: z.boolean().default(false),
+    }),
+    result: FilmStoryboardSchema,
+  },
+  'media.submitGateAnswers': {
+    params: z.object({
+      storyboardId: z.string().min(1),
+      answers: z.array(z.number().int().nonnegative()).min(1),
+    }),
+    result: PostVideoGateResultSchema,
+  },
+  'importers.calibratePdfEdition': {
+    params: z.object({
+      courseId: z.string().min(1),
+      editionLabel: z.string().min(1),
+      pages: z.array(
+        z.object({
+          pageNumber: z.number().int().positive(),
+          text: z.string(),
+        }),
+      ),
+    }),
+    result: PdfCalibrationResultSchema,
+  },
+  'lan.getConfig': {
+    params: z.object({}).default({}),
+    result: LanEngineConfigSchema,
+  },
+  'lan.validateEndpoint': {
+    params: LanEngineConfigSchema,
+    result: z.object({
+      valid: z.boolean(),
+      reason: z.string(),
+      normalizedUrl: z.string().nullable(),
+    }),
+  },
+
+  // --- M3: Git-Based Community Course Sharing Registry ---
+  'registry.listCatalog': {
+    params: z.object({ query: z.string().optional() }).default({}),
+    result: z.object({
+      entries: z.array(RegistryCourseEntrySchema),
+    }),
+  },
+  'registry.lintCourseDir': {
+    params: z.object({ courseDir: z.string().min(1) }),
+    result: RegistryLintReportSchema,
+  },
+  'registry.installCourse': {
+    params: z.object({ slug: z.string().min(1) }),
+    result: z.object({
+      courseId: z.string(),
+      slug: z.string(),
+      contentVersion: z.string(),
+      installedFrom: z.string(),
+    }),
   },
 } as const;
 
@@ -509,6 +735,35 @@ export const RENDERER_ALLOWED_METHODS: ReadonlySet<string> = new Set<CoreRpcMeth
   'stt.getStatus',
   'stt.startDownload',
   'stt.cancelDownload',
+  'live.startSession',
+  'live.sendUtterance',
+  'live.tickHeartbeat',
+  'live.endSession',
+  'live.getSession',
+  'defense.start',
+  'defense.submitPresentation',
+  'defense.submitAnswer',
+  'extractor.extractFromTranscript',
+  'extractor.listPending',
+  'extractor.resolveProposal',
+  'paper.getStatus',
+  'paper.startBridge',
+  'paper.stopBridge',
+  'paper.listSnapshots',
+  'paper.submitSnapshot',
+  'shell.getPolicy',
+  'shell.setOptIn',
+  'shell.execCommand',
+  'shell.resetWorkspace',
+  'media.listStoryboards',
+  'media.compileStoryboard',
+  'media.submitGateAnswers',
+  'importers.calibratePdfEdition',
+  'lan.getConfig',
+  'lan.validateEndpoint',
+  'registry.listCatalog',
+  'registry.lintCourseDir',
+  'registry.installCourse',
 ]);
 
 export const RpcRequestEnvelopeSchema = z.object({
