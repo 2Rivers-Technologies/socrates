@@ -42,9 +42,15 @@ npm run dev
    - Gemini Live Duplex 1 (live cents meter, 15s spend heartbeats, **10-min silence auto-disconnect**, Post-Session Graph Extractor w/ verbatim unprompted-recall quotes).
    - Continuity Camera / Virtual Webcam + LAN QR Phone-over-Paper bridge (Carbon #6).
    - Unlabelled Presentation / Feynman Defense mode.
-   - Killable `WebContentsView` 3D/CAD/WASM visualizers (`Three.js` + `occt-import-js`, `port.close()` + `view.webContents.close()` — completes Carbon #10).
+   - Killable `WebContentsView` Native 3D/CAD/Anatomy Visualizers (`Three.js` + `occt-import-js`, cutaway clipping planes, animation scrubber, `port.close()` + `view.webContents.close()` — completes Carbon #10) + **Dual-Path 3D Asset Pipeline** (verified open anatomical `.glb` atlases like a 3D beating heart for MIR Cardiology + headless Blender `bpy` AI scripting for procedural/sliced `.glb` assets).
+   - **Two-Tier Interactive Code Lab** (added 2026-12-24): Tier 1 zero-install sandboxed WASM compiler & runner (**Pyodide** Python + **Clang/LLVM-WASM** C/C++ in isolated Web Workers, wired into Alvar/Socratic test-grading) + Tier 2 opt-in native PTY shell (`xterm.js` + `node-pty` in isolated per-course scratch workspace for CS336/PyTorch/native toolchains).
    - AI Film Director (`packages/media-director`: Nano Banana 3 + Remotion/Manim + visual style presets).
    - Cross-edition PDF calibration & mTLS/Tailscale LAN GPU-Rig mode.
+
+---
+
+## Recent Decisions & Research (2026-12-24)
+- **Blood language (`anomalyco/blood`) evaluated & rejected as app stack** (full deep research: `<internal-workspace>/research/2026-12-24-blood-language-for-socrates.md`): stays on locked TS/Node Core + Electron Shell. Blood (`v0.0.22`) is impressive for CLI/WASM, but pre-alpha with unaudited TLS/crypto, ownership gaps, no `VACUUM INTO` in `bsqlite`, experimental Windows, and no 3D/WebRTC/rich-text/WASM-code-runner ecosystem. Revisit strictly for optional isolated WASM compute plugins in M3+.
 
 ---
 
