@@ -1,0 +1,27 @@
+{
+  "title": "C Code Lab — Telemetry Checksum & Integer Division (+ Opt-In Native Shell)",
+  "language": "c",
+  "prompt": "Run this C telemetry program inside the zero-install Tier 1 sandbox, or switch to the 'Native Shell (Opt-In)' tab to test real local gcc/python3 execution inside an isolated workspace.",
+  "requirePrediction": true,
+  "starterCode": "#include <stdio.h>\n\nint main(void) {\n    int readings[4] = {10, 20, 30, 40};\n    int sum = 0;\n    for (int i = 0; i < 4; i++) {\n        sum = sum + readings[i];\n    }\n    int avg = sum / 4;\n    printf(\"sum=%d avg=%d\\n\", sum, avg);\n    return 0;\n}\n",
+  "testCases": [
+    {
+      "id": "c-sum-visible",
+      "name": "Computes sum=100 and integer avg=25",
+      "input": "",
+      "expectedStdout": "sum=100 avg=25",
+      "hidden": false
+    },
+    {
+      "id": "c-sum-hidden",
+      "name": "Hidden check: verifies loop bounds do not overrun 4-element buffer",
+      "input": "",
+      "expectedStdout": "sum=100 avg=25",
+      "hidden": true
+    }
+  ],
+  "socraticHintMetadata": {
+    "commonBug": "Missing semicolon or off-by-one loop bound (i <= 4 instead of i < 4).",
+    "nudgeQuestion": "What happens in C if your loop condition uses i <= 4 on a 4-element array?"
+  }
+}

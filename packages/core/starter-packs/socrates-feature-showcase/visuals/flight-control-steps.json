@@ -1,0 +1,100 @@
+{
+  "title": "Closed-Loop UAV PID Flight Controller (5 Steps)",
+  "subtitle": "Step through sensor fusion, error computation, PID terms, and actuator mixing",
+  "nodes": [
+    {
+      "id": "imu",
+      "label": "IMU Telemetry",
+      "x": 35,
+      "y": 95,
+      "width": 145,
+      "height": 54,
+      "group": "input",
+      "description": "Reads pitch/roll angular rate and linear acceleration at 400 Hz."
+    },
+    {
+      "id": "error",
+      "label": "Attitude Error e(t)",
+      "x": 220,
+      "y": 95,
+      "width": 155,
+      "height": 54,
+      "group": "compute",
+      "description": "Computes setpoint minus measured attitude."
+    },
+    {
+      "id": "pid",
+      "label": "PID Summing Node",
+      "x": 415,
+      "y": 95,
+      "width": 165,
+      "height": 54,
+      "group": "compute",
+      "description": "Combines proportional, integral, and derivative control terms."
+    },
+    {
+      "id": "mixer",
+      "label": "Control Surface Mixer",
+      "x": 220,
+      "y": 215,
+      "width": 175,
+      "height": 54,
+      "group": "output",
+      "description": "Maps pitch/roll/yaw torque commands to elevon & throttle PWM."
+    },
+    {
+      "id": "airframe",
+      "label": "Airframe Dynamics",
+      "x": 435,
+      "y": 215,
+      "width": 155,
+      "height": 54,
+      "group": "memory",
+      "description": "Aerodynamic restoring moment feeds new state back into IMU."
+    }
+  ],
+  "edges": [
+    { "from": "imu", "to": "error", "label": "theta_meas" },
+    { "from": "error", "to": "pid", "label": "e(t)" },
+    { "from": "pid", "to": "mixer", "label": "u(t)" },
+    { "from": "mixer", "to": "airframe", "label": "PWM" },
+    { "from": "airframe", "to": "imu", "label": "feedback" }
+  ],
+  "steps": [
+    {
+      "id": "s1",
+      "title": "1. Sample IMU",
+      "caption": "Sample gyroscope and accelerometer at fixed dt = 0.0025 s (400 Hz).",
+      "highlightNodeIds": ["imu"],
+      "formula": "dt = 1 / f_loop"
+    },
+    {
+      "id": "s2",
+      "title": "2. Compute Error",
+      "caption": "Subtract measured pitch angle from pilot/autopilot setpoint.",
+      "highlightNodeIds": ["error"],
+      "formula": "e_k = theta_ref - theta_meas"
+    },
+    {
+      "id": "s3",
+      "title": "3. PID Terms",
+      "caption": "Combine proportional stiffness, integral bias removal, and derivative damping.",
+      "highlightNodeIds": ["pid"],
+      "formula": "u_k = Kp*e_k + Ki*sum(e*dt) + Kd*(e_k - e_{k-1})/dt"
+    },
+    {
+      "id": "s4",
+      "title": "4. Mix Actuators",
+      "caption": "Convert desired torque into saturated elevon/motor PWM commands.",
+      "highlightNodeIds": ["mixer"],
+      "formula": "pwm = clamp(u_k, -1.0, 1.0)"
+    },
+    {
+      "id": "s5",
+      "title": "5. Static Pitch Restoring Loop",
+      "caption": "Forward CG ensures positive static pitch stability as the new attitude feeds back into the IMU.",
+      "highlightNodeIds": ["airframe", "imu"],
+      "formula": "dCm / dAlpha < 0 (CG ahead of Neutral Point)"
+    }
+  ]
+}

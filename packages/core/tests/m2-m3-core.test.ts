@@ -595,4 +595,56 @@ describe('Wave 2A — M1.1 / M2 / M3 Core Subsystems & RPC Integration', () => {
     expect(lintReport.result!.passed).toBe(false);
     expect(lintReport.result!.violations.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('installs the all-features socrates-feature-showcase test course with all 4 visualizer kinds and verified FSRS cards', async () => {
+    const dataDir = makeTempDir('soc-showcase-');
+    const socketPath = makeShortSocketPath('showcase');
+    const daemon = await startCoreDaemon({ dataDir, socketPath });
+    activeDaemons.push(daemon);
+
+    const installed = await rpcCall<{
+      courseId: string;
+      slug: string;
+      contentVersion: string;
+    }>(socketPath, 'registry.installCourse', {
+      slug: 'socrates-feature-showcase',
+    });
+    expect(installed.ok).toBe(true);
+    expect(installed.result!.slug).toBe('socrates-feature-showcase');
+
+    const lessons = await rpcCall<{
+      lessons: Array<{ lessonUuid: string; order: number; title: string }>;
+    }>(socketPath, 'courses.listLessons', {
+      courseId: installed.result!.courseId,
+    });
+    expect(lessons.ok).toBe(true);
+    expect(lessons.result!.lessons).toHaveLength(4);
+
+    const visualKinds = new Set<string>();
+    for (const l of lessons.result!.lessons) {
+      const view = await rpcCall<{
+        visuals: Array<{ kind: string; title: string }>;
+        citations: Array<{ sourceId: string; matchScore: number }>;
+      }>(socketPath, 'courses.getLesson', {
+        courseId: installed.result!.courseId,
+        lessonUuid: l.lessonUuid,
+      });
+      expect(view.ok).toBe(true);
+      for (const v of view.result!.visuals) {
+        visualKinds.add(v.kind);
+      }
+    }
+
+    expect(visualKinds.has('layered-svg')).toBe(true);
+    expect(visualKinds.has('three-cad')).toBe(true);
+    expect(visualKinds.has('step-diagram')).toBe(true);
+    expect(visualKinds.has('code-lab')).toBe(true);
+
+    const due = await rpcCall<{ totalDue: number }>(socketPath, 'fsrs.getDueQueue', {
+      courseId: installed.result!.courseId,
+      limit: 20,
+    });
+    expect(due.ok).toBe(true);
+    expect(due.result!.totalDue).toBeGreaterThanOrEqual(6);
+  });
 });

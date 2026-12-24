@@ -1,0 +1,92 @@
+{
+  "title": "Interactive 3D Heart — Cutaway, Beating Cycle & Label Stripping",
+  "subtitle": "Drag to orbit · Scroll to zoom · Toggle Cutaway Slice to inspect Mitral & Aortic valves",
+  "preset": "anatomical_heart",
+  "animationKind": "cardiac_cycle",
+  "cutawayEnabled": true,
+  "sourceCitationId": "src-showcase-ref",
+  "parts": [
+    {
+      "id": "left-ventricle",
+      "label": "Left Ventricle (LV)",
+      "shape": "ellipsoid",
+      "color": "#c84b4b",
+      "center": [-0.35, -0.35, 0.1],
+      "size": [0.55, 0.85, 0.52],
+      "pulseGroup": "ventricles",
+      "description": "High-pressure systemic chamber generating peak systolic pressure >120 mmHg."
+    },
+    {
+      "id": "right-ventricle",
+      "label": "Right Ventricle (RV)",
+      "shape": "ellipsoid",
+      "color": "#b4536b",
+      "center": [0.38, -0.3, 0.25],
+      "size": [0.48, 0.78, 0.44],
+      "pulseGroup": "ventricles",
+      "description": "Crescentic chamber ejecting venous blood through the pulmonary valve."
+    },
+    {
+      "id": "left-atrium",
+      "label": "Left Atrium (LA)",
+      "shape": "ellipsoid",
+      "color": "#d6685a",
+      "center": [-0.38, 0.48, -0.15],
+      "size": [0.42, 0.38, 0.4],
+      "pulseGroup": "atria",
+      "description": "Receives oxygenated pulmonary venous blood and empties across the mitral valve."
+    },
+    {
+      "id": "right-atrium",
+      "label": "Right Atrium (RA)",
+      "shape": "ellipsoid",
+      "color": "#5b7fb5",
+      "center": [0.45, 0.46, 0.05],
+      "size": [0.42, 0.4, 0.38],
+      "pulseGroup": "atria",
+      "description": "Receives SVC/IVC venous return and houses the SA pacemaker node."
+    },
+    {
+      "id": "mitral-valve",
+      "label": "Mitral Valve (S1)",
+      "shape": "valve_ring",
+      "color": "#e5c158",
+      "center": [-0.36, 0.1, 0.02],
+      "size": [0.26, 0.08, 0.26],
+      "pulseGroup": "static",
+      "interior": true,
+      "description": "Closes at systole onset (S1) to prevent regurgitation into the left atrium."
+    },
+    {
+      "id": "aortic-valve",
+      "label": "Aortic Valve (S2)",
+      "shape": "valve_ring",
+      "color": "#f0d36e",
+      "center": [-0.12, 0.22, 0.12],
+      "size": [0.22, 0.08, 0.22],
+      "pulseGroup": "static",
+      "interior": true,
+      "description": "Opens once LV pressure exceeds aortic diastolic pressure; closes at end-systole (S2)."
+    },
+    {
+      "id": "aortic-arch",
+      "label": "Aortic Arch",
+      "shape": "torus_arc",
+      "color": "#d94f4f",
+      "center": [-0.05, 0.72, 0.05],
+      "size": [0.45, 0.55, 0.22],
+      "pulseGroup": "vessels",
+      "description": "Elastic artery buffering pulsatile ejection via the Windkessel effect."
+    },
+    {
+      "id": "lad-coronary",
+      "label": "LAD Coronary Artery",
+      "shape": "tube",
+      "color": "#e83b3b",
+      "center": [0.02, -0.18, 0.52],
+      "size": [0.07, 0.9, 0.07],
+      "pulseGroup": "vessels",
+      "description": "Perfuses anterior LV wall and anterior two-thirds of the interventricular septum."
+    }
+  ]
+}

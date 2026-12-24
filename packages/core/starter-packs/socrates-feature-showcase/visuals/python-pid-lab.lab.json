@@ -1,0 +1,27 @@
+{
+  "title": "Python Code Lab — Discrete PID Controller Step (with Predict-Before-Run)",
+  "language": "python",
+  "prompt": "Predict the exact output first, then click Run & Grade. Try intentionally introducing a bug (e.g. remove a colon or change kp) to see the Socratic Error Coach in action!",
+  "requirePrediction": true,
+  "starterCode": "def pid_step(error, prev_error, integral, kp, ki, kd, dt):\n    new_integral = integral + error * dt\n    derivative = (error - prev_error) / dt\n    output = kp * error + ki * new_integral + kd * derivative\n    return output, new_integral\n\nu, integ = pid_step(10, 6, 0, 2, 1, 0.5, 1)\nprint(int(u), int(integ))\n",
+  "testCases": [
+    {
+      "id": "py-pid-visible",
+      "name": "Computes P (20) + I (10) + D (2) = 32 and integral = 10",
+      "input": "",
+      "expectedStdout": "32 10",
+      "hidden": false
+    },
+    {
+      "id": "py-pid-hidden",
+      "name": "Hidden check: exact integer formatting of output and accumulated integral",
+      "input": "",
+      "expectedStdout": "32 10",
+      "hidden": true
+    }
+  ],
+  "socraticHintMetadata": {
+    "commonBug": "Forgetting to scale error by dt when updating the integral term.",
+    "nudgeQuestion": "If error = 10, prev_error = 6, dt = 1, what are the P, I, and D contributions individually before summing?"
+  }
+}

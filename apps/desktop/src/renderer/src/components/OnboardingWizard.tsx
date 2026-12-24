@@ -22,6 +22,12 @@ interface StarterPackOption {
 
 const STARTER_PACKS: StarterPackOption[] = [
   {
+    slug: 'socrates-feature-showcase',
+    title: 'Socrates Feature Showcase — All Modes',
+    subtitle: 'Interactive 3D Heart, 3D CAD Drone, Python & C Code Labs, Film Director & Defense tour',
+    badge: 'All-Features Tour',
+  },
+  {
     slug: 'mir-cardiology',
     title: 'MIR Cardiology — Starter Pack',
     subtitle: 'Cardiac cycle, ECG reasoning & verified clinical vignettes',
@@ -74,6 +80,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onComplete,
 }) => {
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([
+    'socrates-feature-showcase',
     'mir-cardiology',
     'stanford-cs336',
   ]);

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 340" width="720" height="340">
+  <rect width="720" height="340" rx="18" fill="#F8FAFC"/>
+  <g data-part-id="probe-stage" data-label="true">
+    <rect x="34" y="95" width="136" height="120" rx="16" fill="#E0F2FE" stroke="#0284C7" stroke-width="2.5"/>
+    <text x="102" y="146" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#0C4A6E">1. Probe &amp; Predict</text>
+    <text x="102" y="172" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#0369A1">Confidence 0–100%</text>
+  </g>
+  <g data-part-id="visualize-stage" data-label="true">
+    <rect x="206" y="95" width="144" height="120" rx="16" fill="#FEE2E2" stroke="#DC2626" stroke-width="2.5"/>
+    <text x="278" y="146" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#7F1D1D">2. 3D &amp; Code Lab</text>
+    <text x="278" y="172" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#991B1B">Slice · Run · Test</text>
+  </g>
+  <g data-part-id="defense-stage" data-label="true">
+    <rect x="386" y="95" width="144" height="120" rx="16" fill="#FEF3C7" stroke="#D97706" stroke-width="2.5"/>
+    <text x="458" y="146" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#78350F">3. Feynman Defense</text>
+    <text x="458" y="172" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#92400E">Strip Labels · Voice</text>
+  </g>
+  <g data-part-id="fsrs-stage" data-label="true">
+    <rect x="566" y="95" width="124" height="120" rx="16" fill="#DCFCE7" stroke="#16A34A" stroke-width="2.5"/>
+    <text x="628" y="146" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#14532D">4. Sleep FSRS</text>
+    <text x="628" y="172" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#166534">Grounded >= 0.85</text>
+  </g>
+  <path d="M170 155 L204 155 M350 155 L384 155 M530 155 L564 155" stroke="#64748B" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M628 215 C628 286, 102 286, 102 218" fill="none" stroke="#94A3B8" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="360" y="294" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="#475569">Unified Two-Layer Lifelong Knowledge Graph (Zero Illusions of Competence)</text>
+</svg>

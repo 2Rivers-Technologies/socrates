@@ -464,6 +464,13 @@ export function seedStarterCourses(
   return seededCount;
 }
 
+function isKnownStarterSlug(slug: string): boolean {
+  if (slug in STARTER_COURSES) {
+    return true;
+  }
+  return fs.existsSync(path.join(STARTER_PACKS_DIR, slug, 'course.json'));
+}
+
 /**
  * Installs real MIT-licensed starter packs from packages/core/starter-packs/<slug>/
  * using installCoursePackage (Carbon #7/#9/#11), and ensures exam_targets are seeded.
@@ -473,8 +480,14 @@ export async function seedStarterCoursesFromPacks(
   slugs?: string[],
   dataDir?: string,
 ): Promise<number> {
+  const defaultSlugs = [
+    ...AVAILABLE_STARTER_SLUGS,
+    ...(fs.existsSync(path.join(STARTER_PACKS_DIR, 'socrates-feature-showcase', 'course.json'))
+      ? ['socrates-feature-showcase']
+      : []),
+  ];
   const targetSlugs =
-    slugs === undefined ? AVAILABLE_STARTER_SLUGS : slugs.filter((s) => s in STARTER_COURSES);
+    slugs === undefined ? defaultSlugs : slugs.filter((s) => isKnownStarterSlug(s));
 
   if (targetSlugs.length === 0) {
     return 0;

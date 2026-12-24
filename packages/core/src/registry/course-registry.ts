@@ -171,10 +171,24 @@ export class CourseRegistryService {
   }
 
   listCatalog(query?: string): RegistryCourseEntry[] {
+    const showcaseDir = path.join(this.#starterPacksDir, 'socrates-feature-showcase');
     const mirDir = path.join(this.#starterPacksDir, 'mir-cardiology');
     const cs336Dir = path.join(this.#starterPacksDir, 'stanford-cs336');
 
     const entries: RegistryCourseEntry[] = [
+      {
+        slug: 'socrates-feature-showcase',
+        title: 'Socrates Feature Showcase — All Modes Test Course',
+        domain: 'All-Features Sandbox · Demo',
+        contentVersion: '1.0.0',
+        licence: 'MIT',
+        authors: ['TwoRivers Technologies'],
+        gitUrl: 'https://github.com/2Rivers-Technologies/socrates-pack-feature-showcase.git',
+        sha256: computeDirectorySha256(showcaseDir),
+        summary:
+          'Interactive tour of every M1/M2/M3 feature: 3D Beating Heart, 3D CAD Drone, Layered SVG, 5-Step Flow, Python & C Code Labs, Live Voice / Presentation Defense, Film Director, and FSRS cards.',
+        localPath: fs.existsSync(showcaseDir) ? showcaseDir : null,
+      },
       {
         slug: 'mir-cardiology',
         title: 'MIR Cardiology — High-Yield Starter Pack',

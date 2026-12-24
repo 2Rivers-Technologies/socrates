@@ -1,0 +1,10 @@
+{
+  "sources": [
+    {
+      "id": "src-showcase-ref",
+      "kind": "official_key",
+      "title": "Socrates All-Features Sandbox — Verified Reference Core",
+      "uriOrPath": "sources/refs/showcase-reference.md"
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "title": "Interactive 3D CAD UAV Assembly — Exploded View & Cutaway",
+  "subtitle": "Try Explode (0–100%) to inspect internal avionics, battery CG placement, and propulsion",
+  "preset": "cad_drone_assembly",
+  "animationKind": "exploded_assembly",
+  "cutawayEnabled": true,
+  "sourceCitationId": "src-showcase-ref",
+  "parts": [
+    {
+      "id": "fuselage-core",
+      "label": "Carbon Airframe Core",
+      "shape": "box",
+      "color": "#334155",
+      "center": [0, 0, 0],
+      "size": [0.75, 0.28, 1.35],
+      "description": "Primary load-bearing monocoque housing flight controller and payload bay."
+    },
+    {
+      "id": "lipo-battery",
+      "label": "6S LiPo Battery (Forward CG)",
+      "shape": "box",
+      "color": "#f59e0b",
+      "center": [0, -0.02, 0.34],
+      "size": [0.42, 0.18, 0.55],
+      "interior": true,
+      "description": "Positioned forward of neutral point to guarantee positive static pitch stability."
+    },
+    {
+      "id": "flight-controller",
+      "label": "IMU + Flight Controller",
+      "shape": "box",
+      "color": "#0ea5e9",
+      "center": [0, 0.12, -0.05],
+      "size": [0.34, 0.08, 0.34],
+      "interior": true,
+      "description": "Runs 400 Hz discrete PID attitude loop from gyro + accelerometer telemetry."
+    },
+    {
+      "id": "left-wing",
+      "label": "Left Main Wing",
+      "shape": "box",
+      "color": "#64748b",
+      "center": [-1.05, 0.04, 0.05],
+      "size": [1.35, 0.08, 0.45],
+      "description": "Generates lift; houses aileron servo linkage."
+    },
+    {
+      "id": "right-wing",
+      "label": "Right Main Wing",
+      "shape": "box",
+      "color": "#64748b",
+      "center": [1.05, 0.04, 0.05],
+      "size": [1.35, 0.08, 0.45],
+      "description": "Symmetric lifting surface with pitot airspeed probe."
+    },
+    {
+      "id": "pusher-motor",
+      "label": "Brushless Pusher Motor",
+      "shape": "cylinder",
+      "color": "#ef4444",
+      "center": [0, 0.02, -0.82],
+      "size": [0.24, 0.24, 0.26],
+      "description": "High-efficiency brushless outrunner mounted on rear thrust bulkhead."
+    }
+  ]
+}

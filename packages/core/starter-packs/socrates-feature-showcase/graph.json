@@ -1,0 +1,154 @@
+{
+  "concepts": [
+    {
+      "id": "concept-showcase-heart-3d",
+      "canonicalKey": "showcase.heart_3d_anatomy",
+      "slug": "heart-3d-anatomy",
+      "title": "3D Heart Anatomy, Cutaway Valves & Coronary Perfusion",
+      "domain": "All-Features Sandbox · Demo",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-showcase-s1-valves",
+          "kind": "fact",
+          "statement": "During ventricular systole, mitral and tricuspid AV valve closure generates S1 and the aortic valve opens once LV pressure exceeds aortic diastolic pressure.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§1 Cardiac Anatomy",
+              "excerpt": "During ventricular systole, the mitral and tricuspid atrioventricular valves snap shut to generate the S1 heart sound while left ventricular pressure rises steeply until it exceeds aortic diastolic pressure and opens the aortic semilunar valve."
+            }
+          ]
+        },
+        {
+          "id": "prop-showcase-lad-septum",
+          "kind": "fact",
+          "statement": "The LAD coronary artery perfuses the anterior LV wall and the anterior two-thirds of the interventricular septum.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§1 Cardiac Anatomy",
+              "excerpt": "The left anterior descending (LAD) coronary artery courses down the anterior interventricular groove to perfuse the anterior left ventricular wall and the anterior two-thirds of the interventricular septum."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-showcase-cad-3d",
+      "canonicalKey": "showcase.cad_drone_stability",
+      "slug": "cad-drone-stability",
+      "title": "3D CAD Drone Assembly & Closed-Loop Pitch Stability",
+      "domain": "All-Features Sandbox · Demo",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-showcase-cg-stability",
+          "kind": "reasoning_chain",
+          "statement": "Placing a UAV center of gravity ahead of the neutral point produces positive static pitch stability with a restoring nose-down moment.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§2 CAD & Flight Control",
+              "excerpt": "In a fixed-wing or multirotor UAV airframe, placing the center of gravity slightly forward of the neutral point ensures positive static pitch stability so nose-up perturbations produce a restoring nose-down aerodynamic moment."
+            }
+          ]
+        },
+        {
+          "id": "prop-showcase-pid-loop",
+          "kind": "procedure",
+          "statement": "A discrete PID flight-control loop fuses IMU telemetry into proportional, integral, and derivative actuation terms at a fixed frequency.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§2 CAD & Flight Control",
+              "excerpt": "A discrete PID flight-control loop computes attitude error from IMU gyroscope and accelerometer telemetry, combining proportional stiffness, integral steady-state bias removal, and derivative damping at a fixed control frequency."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-showcase-code-lab",
+      "canonicalKey": "showcase.python_c_code_lab",
+      "slug": "python-c-code-lab",
+      "title": "Python & C Embedded Systems Code Lab",
+      "domain": "All-Features Sandbox · Demo",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-showcase-pid-code",
+          "kind": "procedure",
+          "statement": "A PID update sums proportional error, timestep-scaled integral error, and error derivative rate.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§3 Code Semantics",
+              "excerpt": "A proportional-integral-derivative controller updates its output by summing the proportional error term, the accumulated integral term scaled by the timestep, and the derivative rate of change of error."
+            }
+          ]
+        },
+        {
+          "id": "prop-showcase-c-sizeof",
+          "kind": "fact",
+          "statement": "In C, integer division truncates toward zero while sizeof evaluates fixed buffer byte widths at compile time.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§3 Code Semantics",
+              "excerpt": "In C, integer division truncates toward zero while sizeof returns the byte width of a type or array at compile time, preventing silent buffer overflows when iterating across fixed-size telemetry buffers."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-showcase-pedagogy",
+      "canonicalKey": "showcase.socrates_learning_invariants",
+      "slug": "socrates-learning-invariants",
+      "title": "Sleep-Gated Mastery, Grounding Gate & Privacy Split",
+      "domain": "All-Features Sandbox · Demo",
+      "targetLevel": 5,
+      "propositions": [
+        {
+          "id": "prop-showcase-sleep-gate",
+          "kind": "fact",
+          "statement": "Sleep-gated mastery blocks levels 4-5 until delayed post-sleep unprompted recall succeeds.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§4 Learning Science",
+              "excerpt": "Sleep-gated mastery caps same-session progression and requires delayed post-sleep unprompted recall before promoting a concept to levels four or five, preventing cramming from mimicking durable retention."
+            }
+          ]
+        },
+        {
+          "id": "prop-showcase-grounding-privacy",
+          "kind": "fact",
+          "statement": "The source-grounding gate requires contiguous excerpts matching at >= 0.85 before FSRS entry and blocks private DBs or API keys from shareable packages.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§4 Learning Science",
+              "excerpt": "Socrates enforces an unbypassable source-grounding gate requiring contiguous verified excerpts with a match score of at least 0.85 before propositions enter FSRS scheduling, and blocks private databases or API keys from ever entering shareable course packages."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "fromConceptId": "concept-showcase-code-lab",
+      "toConceptId": "concept-showcase-cad-3d",
+      "relation": "requires",
+      "weight": 1.0
+    },
+    {
+      "fromConceptId": "concept-showcase-pedagogy",
+      "toConceptId": "concept-showcase-heart-3d",
+      "relation": "related",
+      "weight": 0.5
+    }
+  ]
+}
