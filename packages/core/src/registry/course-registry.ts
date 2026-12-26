@@ -180,7 +180,7 @@ export class CourseRegistryService {
         slug: 'socrates-feature-showcase',
         title: 'Socrates Feature Showcase — All Modes Test Course',
         domain: 'All-Features Sandbox · Demo',
-        contentVersion: '1.0.0',
+        contentVersion: '1.1.0',
         licence: 'MIT',
         authors: ['TwoRivers Technologies'],
         gitUrl: 'https://github.com/2Rivers-Technologies/socrates-pack-feature-showcase.git',

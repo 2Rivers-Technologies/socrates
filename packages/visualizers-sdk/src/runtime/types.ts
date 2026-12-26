@@ -3,6 +3,13 @@ import type * as THREE from 'three';
 export type RenderMode = 'studio' | 'xray' | 'wireframe';
 export type BackdropTheme = 'dark' | 'light';
 export type SliceAxis = 'x' | 'y' | 'z';
+export type ScenePreset = 'anatomical_heart' | 'cad_drone_assembly' | 'four_stroke_engine';
+export type AnimationKind =
+  | 'cardiac_cycle'
+  | 'exploded_assembly'
+  | 'engine_cycle'
+  | 'orbit_flow'
+  | 'none';
 
 export interface ScenePartMeta {
   id: string;
@@ -23,8 +30,8 @@ export interface ScenePartMeta {
 export interface ScenePayload {
   title: string;
   subtitle?: string;
-  preset?: 'anatomical_heart' | 'cad_drone_assembly';
-  animationKind?: 'cardiac_cycle' | 'exploded_assembly' | 'orbit_flow' | 'none';
+  preset?: ScenePreset;
+  animationKind?: AnimationKind;
   cutawayEnabled?: boolean;
   parts?: ScenePartMeta[];
 }
@@ -43,7 +50,7 @@ export interface ManagedPart {
   meshes: THREE.Mesh[];
   wireOverlays: THREE.LineSegments[];
   originalMaterials: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
-  /** Optional custom per-frame animation hook (e.g. valve leaflets, spinning props). */
+  /** Optional custom per-frame animation hook (e.g. valve leaflets, spinning props, 4-stroke kinematics). */
   animate?: (phase: number, dt: number, elapsed: number) => void;
 }
 
@@ -52,8 +59,11 @@ export interface BuiltScene {
   parts: ManagedPart[];
   defaultCameraPos: THREE.Vector3;
   defaultTarget: THREE.Vector3;
-  animationKind: 'cardiac_cycle' | 'exploded_assembly' | 'orbit_flow' | 'none';
+  animationKind: AnimationKind;
   sliceRadius: number;
+  floorY?: number;
+  /** Optional warm subsurface backlight color (used for living organic tissue). */
+  subsurfaceTint?: number;
 }
 
 export function normalizePartKey(id: string): string {

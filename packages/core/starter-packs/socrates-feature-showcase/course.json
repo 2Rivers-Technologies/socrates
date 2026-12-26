@@ -4,7 +4,7 @@
   "slug": "socrates-feature-showcase",
   "title": "Socrates Feature Showcase — All Modes Test Course",
   "domain": "All-Features Sandbox · Demo",
-  "contentVersion": "1.0.0",
+  "contentVersion": "1.1.0",
   "licence": "MIT",
   "authors": ["TwoRivers Technologies"],
   "lessons": [
@@ -35,6 +35,13 @@
       "title": "4. FSRS Review, Socratic Defense, Film Director & Registry",
       "relativePath": "lessons/04-socratic-fsrs-and-offline-lab.md",
       "conceptIds": ["concept-showcase-pedagogy"]
+    },
+    {
+      "lessonUuid": "33333333-3333-4333-8333-333333333405",
+      "order": 5,
+      "title": "5. 3D Turbocharged 4-Stroke Engine — Live Kinematics & Cutaway",
+      "relativePath": "lessons/05-3d-engine-kinematics.md",
+      "conceptIds": ["concept-showcase-engine-3d"]
     }
   ]
 }

@@ -2,15 +2,19 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createProceduralTextureSet, createStudioEnvironment } from './textures.js';
 import { buildAnatomicalHeartScene } from './models/anatomical-heart.js';
 import { buildUavCadScene } from './models/uav-cad.js';
+import { buildFourStrokeEngineScene } from './models/four-stroke-engine.js';
 import type {
   BackdropTheme,
   BuiltScene,
   ManagedPart,
   RenderMode,
-  ScenePartMeta,
   ScenePayload,
   SliceAxis,
 } from './types.js';
@@ -42,12 +46,13 @@ import type {
     }
   }
 
-  // Create WebGL2 PBR renderer
+  // Hardware-accelerated WebGL2 PBR Renderer
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
+      stencil: true,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
     });
@@ -58,7 +63,7 @@ import type {
 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.14;
+  renderer.toneMappingExposure = 1.12;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -69,14 +74,14 @@ import type {
   canvas.setAttribute('aria-label', 'Interactive 3D Studio Viewer');
   stageEl.appendChild(canvas);
 
-  // Scene, Camera & Studio IBL Environment
+  // Scene, Camera & Multi-Softbox Studio IBL Environment
   const scene = new THREE.Scene();
   const studioEnv = createStudioEnvironment(renderer);
   scene.environment = studioEnv;
-  scene.environmentIntensity = 0.88;
+  scene.environmentIntensity = 0.92;
 
   const camera = new THREE.PerspectiveCamera(38, 16 / 10, 0.05, 80);
-  camera.position.set(0.38, 0.36, 4.15);
+  camera.position.set(0.35, 0.34, 4.78);
 
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
@@ -85,45 +90,87 @@ import type {
   controls.zoomSpeed = 0.85;
   controls.panSpeed = 0.75;
   controls.minDistance = 1.1;
-  controls.maxDistance = 11.5;
+  controls.maxDistance = 12.0;
 
-  // Three-point Studio Lighting + Soft Contact Shadow Ground
-  const hemiLight = new THREE.HemisphereLight(0xdbe8ff, 0x2a2433, 0.65);
+  // Selective HDR Bloom Post-Processing (4x MSAA HalfFloat render target — razor sharp!)
+  let composer: EffectComposer | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
+  try {
+    const rt = new THREE.WebGLRenderTarget(640, 480, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+    });
+    composer = new EffectComposer(renderer, rt);
+    const renderPass = new RenderPass(scene, camera);
+    renderPass.clearAlpha = 0;
+    // Selective HDR-only bloom: threshold 1.38 ensures matte/metallic PBR reflections stay crisp
+    // while genuine emissive sources (spark ignition, combustion, avionics LEDs) softly halo.
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(640, 480), 0.16, 0.36, 1.38);
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+  } catch {
+    composer = null;
+  }
+
+  // Three-Point Studio Lighting + Warm Subsurface Tissue Backlight + Contact Shadows
+  const hemiLight = new THREE.HemisphereLight(0xdce9ff, 0x262133, 0.65);
   scene.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight(0xfff6ec, 2.35);
-  keyLight.position.set(4.5, 6.2, 5.2);
+  const keyLight = new THREE.DirectionalLight(0xfff7ee, 2.35);
+  keyLight.position.set(4.5, 6.4, 5.2);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2048, 2048);
   keyLight.shadow.camera.near = 0.5;
   keyLight.shadow.camera.far = 20;
-  keyLight.shadow.camera.left = -3.4;
-  keyLight.shadow.camera.right = 3.4;
-  keyLight.shadow.camera.top = 3.4;
-  keyLight.shadow.camera.bottom = -3.4;
+  keyLight.shadow.camera.left = -3.6;
+  keyLight.shadow.camera.right = 3.6;
+  keyLight.shadow.camera.top = 3.6;
+  keyLight.shadow.camera.bottom = -3.6;
   keyLight.shadow.bias = -0.0004;
   keyLight.shadow.normalBias = 0.015;
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0x6fb7ff, 1.35);
-  rimLight.position.set(-5.2, 2.4, -4.4);
+  const rimLight = new THREE.DirectionalLight(0x74beff, 1.42);
+  rimLight.position.set(-5.4, 2.6, -4.6);
   scene.add(rimLight);
 
   const warmFill = new THREE.DirectionalLight(0xffb59a, 0.72);
-  warmFill.position.set(3.8, -2.2, -3.5);
+  warmFill.position.set(4.0, -2.0, -3.6);
   scene.add(warmFill);
 
-  // Soft studio contact-shadow catcher plane beneath the model
+  // Subtle warm subsurface backlight for organic living tissue (Heart)
+  const subsurfaceLight = new THREE.PointLight(0xff4252, 0, 5.2, 1.6);
+  subsurfaceLight.position.set(0.15, -0.15, -1.65);
+  scene.add(subsurfaceLight);
+
+  // Procedural offline PBR textures + Sobel normal maps
+  const textures = createProceduralTextureSet();
+
+  // Studio Pedestal Floor (subtle engineering reference ring + soft contact shadow)
+  const floorGroup = new THREE.Group();
+  floorGroup.position.y = -1.48;
   const shadowFloor = new THREE.Mesh(
-    new THREE.CircleGeometry(4.2, 64),
-    new THREE.ShadowMaterial({ opacity: 0.28 }),
+    new THREE.CircleGeometry(4.4, 64),
+    new THREE.ShadowMaterial({ opacity: 0.30 }),
   );
   shadowFloor.rotation.x = -Math.PI / 2;
-  shadowFloor.position.y = -1.62;
   shadowFloor.receiveShadow = true;
-  scene.add(shadowFloor);
 
-  // Subtle holographic cutaway slicing reticle ring (visible when Cutaway is enabled)
+  const pedestalMat = new THREE.MeshBasicMaterial({
+    map: textures.studioFloorMap,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const pedestalGrid = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 5.6), pedestalMat);
+  pedestalGrid.rotation.x = -Math.PI / 2;
+  pedestalGrid.position.y = -0.003;
+  floorGroup.add(shadowFloor, pedestalGrid);
+  scene.add(floorGroup);
+
+  // Subtle hairline glowing cutaway reticle ring (visible when Cutaway is enabled)
   const slicePlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 100);
   const activeClipPlanes: THREE.Plane[] = [slicePlane];
 
@@ -133,7 +180,7 @@ import type {
     new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -152,13 +199,9 @@ import type {
   sliceGuideGroup.visible = false;
   scene.add(sliceGuideGroup);
 
-  // Procedural offline PBR textures
-  const textures = createProceduralTextureSet();
-
   // Viewer State
   let currentBuilt: BuiltScene | null = null;
-  let currentTitle = 'Anatomical Human Heart';
-  let currentSubtitle = 'Drag to orbit · Scroll to zoom · Click any structure to inspect';
+  let pickableMeshes: THREE.Mesh[] = [];
   let labelsVisible = true;
   let explodeFactor = 0;
   let targetExplodeFactor = 0;
@@ -179,7 +222,10 @@ import type {
   let highlightColor = '#38bdf8';
   let highlightPulse = false;
 
-  // Smooth camera transition target
+  // Track which materials are naturally self-emissive (LEDs, combustion plasma, spark orbs)
+  // so hover highlighting never overwrites their natural emissive glow!
+  const selfEmissiveMats = new WeakSet<THREE.Material>();
+
   let cameraTween: {
     startPos: THREE.Vector3;
     endPos: THREE.Vector3;
@@ -188,7 +234,6 @@ import type {
     t: number;
   } | null = null;
 
-  // Reusable X-Ray glass material (with clipping plane!)
   const xrayOuterMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(0x67b8ff),
     emissive: new THREE.Color(0x0c345c),
@@ -196,7 +241,7 @@ import type {
     roughness: 0.14,
     metalness: 0.08,
     transparent: true,
-    opacity: 0.19,
+    opacity: 0.18,
     depthWrite: false,
     side: THREE.DoubleSide,
     clippingPlanes: activeClipPlanes,
@@ -207,7 +252,7 @@ import type {
     roughness: 0.35,
     metalness: 0.05,
     transparent: true,
-    opacity: 0.11,
+    opacity: 0.10,
     depthWrite: false,
     side: THREE.DoubleSide,
     clippingPlanes: activeClipPlanes,
@@ -219,7 +264,6 @@ import type {
     opacity: 0.36,
   });
 
-  // DOM pin cache keyed by part ID
   const pinElements = new Map<string, HTMLButtonElement>();
   const leaderLines = new Map<string, SVGLineElement>();
   const leaderDots = new Map<string, SVGCircleElement>();
@@ -228,13 +272,17 @@ import type {
     backdropTheme = theme;
     rootEl.dataset.theme = theme;
     if (theme === 'light') {
-      hemiLight.intensity = 0.92;
+      hemiLight.intensity = 0.96;
       shadowFloor.material.opacity = 0.18;
-      scene.environmentIntensity = 1.02;
+      pedestalMat.opacity = 0.38;
+      scene.environmentIntensity = 1.05;
+      if (bloomPass) bloomPass.strength = 0.08;
     } else {
       hemiLight.intensity = 0.65;
       shadowFloor.material.opacity = 0.32;
-      scene.environmentIntensity = 0.88;
+      pedestalMat.opacity = 0.72;
+      scene.environmentIntensity = 0.92;
+      if (bloomPass) bloomPass.strength = 0.16;
     }
   }
 
@@ -265,6 +313,62 @@ import type {
     sliceGuideGroup.visible = true;
   }
 
+  function rebuildPickableMeshes(): void {
+    pickableMeshes = [];
+    if (!currentBuilt) return;
+    for (const part of currentBuilt.parts) {
+      if (isolatedPartId !== null && isolatedPartId !== part.id) continue;
+      for (const mesh of part.meshes) {
+        if (mesh.visible) {
+          mesh.userData.partId = part.id;
+          mesh.userData.isInterior = part.interior;
+          pickableMeshes.push(mesh);
+        }
+      }
+    }
+  }
+
+  /**
+   * Guarantees every mesh in every ManagedPart owns a unique material instance
+   * (fixes cross-part hover contamination when parts share base materials).
+   */
+  function ensureUniquePartMaterials(built: BuiltScene): void {
+    const seen = new Set<THREE.Material>();
+    for (const part of built.parts) {
+      for (const mesh of part.meshes) {
+        const orig = part.originalMaterials.get(mesh) ?? mesh.material;
+        const cloneIfShared = (m: THREE.Material): THREE.Material => {
+          const isNaturallyEmissive =
+            'emissiveIntensity' in m &&
+            typeof (m as THREE.MeshStandardMaterial).emissiveIntensity === 'number' &&
+            (m as THREE.MeshStandardMaterial).emissiveIntensity > 0.1;
+          const isTransparentPlasma = m.transparent && !m.depthWrite;
+          if (isNaturallyEmissive || isTransparentPlasma) {
+            selfEmissiveMats.add(m);
+            seen.add(m);
+            return m;
+          }
+          if (seen.has(m)) {
+            const copy = m.clone();
+            seen.add(copy);
+            return copy;
+          }
+          seen.add(m);
+          return m;
+        };
+        if (Array.isArray(orig)) {
+          const next = orig.map(cloneIfShared);
+          mesh.material = next;
+          part.originalMaterials.set(mesh, next);
+        } else if (orig) {
+          const next = cloneIfShared(orig);
+          mesh.material = next;
+          part.originalMaterials.set(mesh, next);
+        }
+      }
+    }
+  }
+
   function updateMaterialsForMode(): void {
     if (!currentBuilt) return;
     for (const part of currentBuilt.parts) {
@@ -286,7 +390,6 @@ import type {
         }
       }
 
-      // Wireframe technical overlay
       if (renderMode === 'wireframe') {
         if (part.wireOverlays.length === 0) {
           for (const mesh of part.meshes) {
@@ -301,6 +404,7 @@ import type {
         for (const w of part.wireOverlays) w.visible = false;
       }
     }
+    rebuildPickableMeshes();
   }
 
   function refreshInspectorCard(): void {
@@ -395,7 +499,7 @@ import type {
     const radius = Math.max(0.35, size.length() * 0.55);
     const dir = camera.position.clone().sub(controls.target).normalize();
     if (dir.lengthSq() < 0.01) dir.set(0.3, 0.25, 1).normalize();
-    const dist = Math.max(1.55, Math.min(4.2, radius * 2.8));
+    const dist = Math.max(1.55, Math.min(4.4, radius * 2.8));
     flyCameraTo(center.clone().addScaledVector(dir, dist), center);
   }
 
@@ -453,6 +557,7 @@ import type {
       }
     });
     currentBuilt = null;
+    pickableMeshes = [];
     selectedPartId = null;
     hoveredPartId = null;
     isolatedPartId = null;
@@ -461,7 +566,6 @@ import type {
     clearPins();
   }
 
-  /** Builds high-poly PBR meshes for arbitrary custom `.3d.json` scenes. */
   function buildCustomJsonScene(payload: ScenePayload): BuiltScene {
     const root = new THREE.Group();
     const parts: ManagedPart[] = [];
@@ -541,7 +645,6 @@ import type {
     };
   }
 
-  /** Normalizes an imported GLB/GLTF or STL scene to studio scale & attaches clipping/parts. */
   function finalizeImportedScene(
     container: THREE.Group,
     title: string,
@@ -616,12 +719,19 @@ import type {
 
   function mountBuiltScene(built: BuiltScene, title: string, subtitle: string): void {
     clearCurrentScene();
+    ensureUniquePartMaterials(built);
     currentBuilt = built;
-    currentTitle = title;
-    currentSubtitle = subtitle;
     scene.add(built.root);
     titleEl.textContent = title;
     subtitleEl.textContent = subtitle;
+
+    floorGroup.position.y = built.floorY ?? -1.48;
+    if (built.subsurfaceTint) {
+      subsurfaceLight.color.setHex(built.subsurfaceTint);
+      subsurfaceLight.intensity = 1.9;
+    } else {
+      subsurfaceLight.intensity = 0;
+    }
 
     camera.position.copy(built.defaultCameraPos);
     controls.target.copy(built.defaultTarget);
@@ -669,6 +779,12 @@ import type {
       mountBuiltScene(built, title, subtitle);
       return;
     }
+    if (parsed.preset === 'four_stroke_engine') {
+      const built = buildFourStrokeEngineScene(textures, activeClipPlanes, parsed.parts);
+      if (parsed.animationKind) built.animationKind = parsed.animationKind;
+      mountBuiltScene(built, title, subtitle);
+      return;
+    }
     mountBuiltScene(buildCustomJsonScene(parsed), title, subtitle);
   }
 
@@ -678,7 +794,6 @@ import type {
 
     if (message.bytes instanceof ArrayBuffer) {
       const u8 = new Uint8Array(message.bytes);
-      // Real binary GLB ('glTF' magic 0x46546C67)
       if (u8.byteLength >= 12 && u8[0] === 0x67 && u8[1] === 0x6c && u8[2] === 0x54 && u8[3] === 0x46) {
         const loader = new GLTFLoader();
         loader.parse(
@@ -694,7 +809,12 @@ import type {
             );
           },
           () => {
-            const preset = meta.preset === 'cad_drone_assembly' ? 'cad_drone_assembly' : 'anatomical_heart';
+            const preset =
+              meta.preset === 'cad_drone_assembly'
+                ? 'cad_drone_assembly'
+                : meta.preset === 'four_stroke_engine'
+                  ? 'four_stroke_engine'
+                  : 'anatomical_heart';
             loadJsonScene({ title: fallbackTitle, preset });
           },
         );
@@ -712,7 +832,6 @@ import type {
         }
       }
 
-      // Real ASCII or Binary STL via Three.js STLLoader
       try {
         const stlLoader = new STLLoader();
         const geometry = stlLoader.parse(message.bytes);
@@ -744,7 +863,11 @@ import type {
       const parsed = JSON.parse(message.bytes) as ScenePayload;
       loadJsonScene(parsed);
       return;
-    } else if (meta.preset === 'cad_drone_assembly' || meta.preset === 'anatomical_heart') {
+    } else if (
+      meta.preset === 'cad_drone_assembly' ||
+      meta.preset === 'anatomical_heart' ||
+      meta.preset === 'four_stroke_engine'
+    ) {
       loadJsonScene({ title: fallbackTitle, preset: meta.preset });
     }
   }
@@ -845,7 +968,8 @@ import type {
         send({ type: 'viz.stateChanged', isolatedPartId });
         break;
       case 'viz.snapshot': {
-        renderer.render(scene, camera);
+        if (composer) composer.render();
+        else renderer.render(scene, camera);
         const dataUrl = canvas.toDataURL('image/png');
         send({ type: 'viz.stateChanged', snapshotDataUrl: dataUrl });
         break;
@@ -872,28 +996,36 @@ import type {
     if (!channel) handleMessage(data);
   });
 
-  // Raycasting for precise 3D hover & click picking
+  // Surgical, zero-bleed 3D Raycasting against solid pickableMeshes ONLY
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   let pointerDownPos = { x: 0, y: 0 };
 
   function pickPart(clientX: number, clientY: number): string | null {
-    if (!currentBuilt) return null;
+    if (!currentBuilt || pickableMeshes.length === 0) return null;
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointerNdc, camera);
-    const hits = raycaster.intersectObjects(currentBuilt.root.children, true);
+    // `recursive = false` so wireframe child LineSegments are NEVER tested!
+    const hits = raycaster.intersectObjects(pickableMeshes, false);
+
+    let firstFallback: string | null = null;
     for (const hit of hits) {
-      if (sliceState.enabled && slicePlane.distanceToPoint(hit.point) < 0) continue;
-      let obj: THREE.Object3D | null = hit.object;
-      while (obj) {
-        if (typeof obj.userData?.partId === 'string') return obj.userData.partId;
-        obj = obj.parent;
+      if (sliceState.enabled && slicePlane.distanceToPoint(hit.point) < -0.005) continue;
+      const partId = hit.object.userData?.partId as string | undefined;
+      if (!partId) continue;
+
+      // In X-Ray mode, prefer picking solid interior parts through the translucent glass shell!
+      if (renderMode === 'xray') {
+        if (hit.object.userData?.isInterior) return partId;
+        if (!firstFallback) firstFallback = partId;
+        continue;
       }
+      return partId;
     }
-    return null;
+    return firstFallback;
   }
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -906,6 +1038,10 @@ import type {
     const hitId = pickPart(e.clientX, e.clientY);
     canvas.style.cursor = hitId ? 'pointer' : 'grab';
     setHoveredPart(hitId);
+  });
+
+  canvas.addEventListener('pointerleave', () => {
+    setHoveredPart(null);
   });
 
   canvas.addEventListener('click', (e) => {
@@ -924,13 +1060,20 @@ import type {
     }
   });
 
-  // Resize observer handles inline <-> expanded floating overlay transitions smoothly!
+  // Resize observer syncs renderer + MSAA EffectComposer cleanly on inline <-> expanded toggle
   function syncSize(): void {
     const w = Math.max(240, stageEl.clientWidth || window.innerWidth || 640);
     const h = Math.max(200, stageEl.clientHeight || window.innerHeight || 480);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+    if (composer) {
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(w, h);
+    }
+    if (bloomPass) {
+      bloomPass.resolution.set(w, h);
+    }
     leaderSvgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
   }
   syncSize();
@@ -938,7 +1081,6 @@ import type {
   resizeObs.observe(stageEl);
   window.addEventListener('resize', syncSize);
 
-  // Smooth collision-avoidant 3D Callout Pin Projection
   const tmpWorld = new THREE.Vector3();
   const tmpProj = new THREE.Vector3();
 
@@ -968,13 +1110,13 @@ import type {
 
     const items: PinLayout[] = [];
     for (const part of currentBuilt.parts) {
-      // Hide interior-only pins unless cutaway/explode/xray/selected so view stays ultra clean!
       const showInterior =
         !part.interior ||
         sliceState.enabled ||
         explodeFactor > 0.12 ||
         renderMode === 'xray' ||
         selectedPartId === part.id ||
+        hoveredPartId === part.id ||
         isolatedPartId === part.id;
 
       const btn = pinElements.get(part.id);
@@ -1005,7 +1147,6 @@ import type {
       items.push({ part, ax, ay, px, py, side, depth: tmpProj.z, visible: inFrustum });
     }
 
-    // Separate left & right columns vertically to prevent any overlapping labels
     for (const side of ['left', 'right'] as const) {
       const col = items.filter((it) => it.visible && it.side === side).sort((a, b) => a.py - b.py);
       const minGap = compact ? 25 : 28;
@@ -1014,7 +1155,6 @@ import type {
           col[i].py = col[i - 1].py + minGap;
         }
       }
-      // Push back up if bottom overflowed
       const maxY = h - 46;
       for (let i = col.length - 1; i >= 0; i--) {
         if (col[i].py > maxY) col[i].py = maxY;
@@ -1063,7 +1203,6 @@ import type {
     }
   }
 
-  // Main 60fps Studio Render Loop
   let lastTime = performance.now();
   let elapsed = 0;
 
@@ -1073,13 +1212,12 @@ import type {
     elapsed += dt;
 
     if (animPlaying && currentBuilt && currentBuilt.animationKind !== 'none') {
-      animPhase = (animPhase + dt * 0.92) % 1;
+      const speed = currentBuilt.animationKind === 'engine_cycle' ? 0.42 : 0.92;
+      animPhase = (animPhase + dt * speed) % 1;
     }
 
-    // Smoothly interpolate explode factor
     explodeFactor += (targetExplodeFactor - explodeFactor) * Math.min(1, dt * 10);
 
-    // Smooth camera fly-to tween
     if (cameraTween) {
       cameraTween.t = Math.min(1, cameraTween.t + dt * 2.8);
       const ease = 1 - Math.pow(1 - cameraTween.t, 3);
@@ -1090,8 +1228,8 @@ import type {
     controls.update();
 
     if (currentBuilt) {
-      // Wiggers-diagram cardiac cycle waveforms
       const isCardiac = currentBuilt.animationKind === 'cardiac_cycle';
+      const isEngine = currentBuilt.animationKind === 'engine_cycle';
       const atrialKick =
         isCardiac && animPhase < 0.16 ? Math.sin((animPhase / 0.16) * Math.PI) : 0;
       const ventSystole =
@@ -1104,19 +1242,17 @@ import type {
           : 0;
 
       for (const part of currentBuilt.parts) {
-        // Apply exploded position
         part.group.position.set(
           part.basePosition.x + part.explodeVector.x * explodeFactor,
           part.basePosition.y + part.explodeVector.y * explodeFactor,
           part.basePosition.z + part.explodeVector.z * explodeFactor,
         );
 
-        // Apply physiological / mechanical animation
         if (isCardiac) {
           if (part.pulseGroup === 'ventricles') {
             const s = 1 - 0.068 * ventSystole;
             part.group.scale.set(s, 1 - 0.042 * ventSystole, s);
-            part.group.rotation.y = 0.045 * ventSystole; // Subtle natural systolic wringing torsion!
+            part.group.rotation.y = 0.045 * ventSystole;
           } else if (part.pulseGroup === 'atria') {
             const s = 1 - 0.065 * atrialKick;
             part.group.scale.setScalar(s);
@@ -1126,58 +1262,86 @@ import type {
           }
         }
 
-        if (part.animate && (animPlaying || !isCardiac)) {
-          part.animate(animPhase, animPlaying ? dt : 0, elapsed);
-        } else if (part.animate && isCardiac) {
-          // Still update valve leaflets when scrubbing animPhase manually while paused!
-          part.animate(animPhase, 0, elapsed);
+        if (part.animate) {
+          if (isCardiac || isEngine) {
+            // Always keep valve & piston/crank kinematics synced even when scrubbing paused!
+            part.animate(animPhase, animPlaying ? dt : 0, elapsed);
+          } else if (animPlaying) {
+            part.animate(animPhase, dt, elapsed);
+          }
         }
 
-        // Subtle emissive highlight on hover / selection
+        // Clean per-part hover/selection glow (strictly isolated to each part's cloned materials!)
         const isHl = highlightedPartId === part.id || selectedPartId === part.id;
         const isHover = hoveredPartId === part.id;
         for (const mesh of part.meshes) {
-          const mat = mesh.material as THREE.MeshPhysicalMaterial;
-          if (!mat || mat === xrayOuterMat || mat === ghostDimmedMat || !('emissive' in mat)) continue;
-          if (isHl) {
-            mat.emissive.set(highlightColor);
-            mat.emissiveIntensity = highlightPulse
-              ? 0.22 + 0.16 * Math.sin(elapsed * 5.2)
-              : 0.24;
-          } else if (isHover) {
-            mat.emissive.set(0x38bdf8);
-            mat.emissiveIntensity = 0.14;
-          } else {
-            mat.emissive.set(0x000000);
-            mat.emissiveIntensity = 0;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const rawMat of mats) {
+            const mat = rawMat as THREE.MeshPhysicalMaterial;
+            if (
+              !mat ||
+              mat === xrayOuterMat ||
+              mat === ghostDimmedMat ||
+              selfEmissiveMats.has(mat) ||
+              !('emissive' in mat)
+            ) {
+              continue;
+            }
+            if (isHl) {
+              mat.emissive.set(highlightColor);
+              mat.emissiveIntensity = highlightPulse
+                ? 0.28 + 0.16 * Math.sin(elapsed * 5.2)
+                : 0.30;
+            } else if (isHover) {
+              mat.emissive.set(0x38bdf8);
+              mat.emissiveIntensity = 0.26;
+            } else {
+              mat.emissive.set(0x000000);
+              mat.emissiveIntensity = 0;
+            }
           }
         }
       }
 
-      // Update status badge
       const sliceTxt = sliceState.enabled
         ? ` · Cutaway ${sliceState.axis.toUpperCase()} ${sliceState.position >= 0 ? '+' : ''}${sliceState.position.toFixed(2)}`
         : '';
       const expTxt = explodeFactor > 0.02 ? ` · Explode ${Math.round(explodeFactor * 100)}%` : '';
       const modeTxt = renderMode !== 'studio' ? ` · ${renderMode.toUpperCase()}` : '';
       const defTxt = labelsVisible ? '' : ' · Labels Hidden';
-      const phaseTxt =
-        isCardiac && animPlaying
-          ? animPhase < 0.16
+      let phaseTxt = '';
+      if (isCardiac && animPlaying) {
+        phaseTxt =
+          animPhase < 0.16
             ? ' · Atrial Systole'
             : animPhase <= 0.48
               ? ' · Ventricular Systole (S1→S2)'
-              : ' · Diastole'
-          : '';
-      statusEl.textContent = `${currentBuilt.parts.length} structures${phaseTxt}${sliceTxt}${expTxt}${modeTxt}${defTxt}`;
+              : ' · Diastole';
+      } else if (isEngine) {
+        const deg = Math.round(animPhase * 720) % 720;
+        const stroke =
+          deg < 180
+            ? 'Intake'
+            : deg < 360
+              ? 'Compression'
+              : deg < 540
+                ? 'Power'
+                : 'Exhaust';
+        phaseTxt = ` · Cyl 1: ${stroke} (${deg}°)`;
+      }
+      const hovPart = hoveredPartId
+        ? currentBuilt.parts.find((p) => p.id === hoveredPartId)
+        : null;
+      const hovTxt = hovPart ? ` · Hover: ${hovPart.label}` : '';
+      statusEl.textContent = `${currentBuilt.parts.length} structures${phaseTxt}${sliceTxt}${expTxt}${modeTxt}${defTxt}${hovTxt}`;
     }
 
-    renderer.render(scene, camera);
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
     updateCalloutPins();
     requestAnimationFrame(tick);
   }
 
-  // Boot default preset immediately so viewer is rich & live on mount
   applyBackdrop(backdropTheme);
   loadJsonScene({
     title: 'Anatomical Human Heart',

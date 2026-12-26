@@ -49,8 +49,8 @@ export interface ThreeCadPartDefinition {
 export interface ThreeCadSceneDefinition {
   title: string;
   subtitle?: string;
-  preset?: 'anatomical_heart' | 'cad_drone_assembly';
-  animationKind?: 'cardiac_cycle' | 'exploded_assembly' | 'orbit_flow' | 'none';
+  preset?: 'anatomical_heart' | 'cad_drone_assembly' | 'four_stroke_engine';
+  animationKind?: 'cardiac_cycle' | 'exploded_assembly' | 'engine_cycle' | 'orbit_flow' | 'none';
   cutawayEnabled?: boolean;
   parts?: ThreeCadPartDefinition[];
 }

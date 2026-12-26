@@ -500,15 +500,33 @@ export async function seedStarterCoursesFromPacks(
   let seededCount = 0;
 
   for (const slug of targetSlugs) {
+    const packDir = path.join(STARTER_PACKS_DIR, slug);
+    const manifestPath = path.join(packDir, 'course.json');
+    let packVersion: string | null = null;
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+          contentVersion?: string;
+        };
+        if (typeof parsed.contentVersion === 'string') {
+          packVersion = parsed.contentVersion;
+        }
+      } catch {
+        packVersion = null;
+      }
+    }
+
     const existing = writerQueue.read(
-      (db) => db.prepare('SELECT id FROM courses WHERE slug = ?').get(slug) as { id: string } | undefined,
+      (db) =>
+        db
+          .prepare('SELECT id, content_version FROM courses WHERE slug = ?')
+          .get(slug) as { id: string; content_version: string } | undefined,
     );
-    if (existing) {
+    if (existing && (!packVersion || existing.content_version === packVersion)) {
       continue;
     }
 
-    const packDir = path.join(STARTER_PACKS_DIR, slug);
-    if (!fs.existsSync(path.join(packDir, 'course.json'))) {
+    if (!fs.existsSync(manifestPath)) {
       // Fallback to in-memory seed if starter-pack directory is missing
       seededCount += await writerQueue.writeTransaction((db) =>
         seedStarterCourses(db, [slug], dataDir),

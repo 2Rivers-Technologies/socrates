@@ -23,3 +23,7 @@ In C, integer division truncates toward zero while sizeof returns the byte width
 Sleep-gated mastery caps same-session progression and requires delayed post-sleep unprompted recall before promoting a concept to levels four or five, preventing cramming from mimicking durable retention.
 
 Socrates enforces an unbypassable source-grounding gate requiring contiguous verified excerpts with a match score of at least 0.85 before propositions enter FSRS scheduling, and blocks private databases or API keys from ever entering shareable course packages.
+
+## §5 4-Stroke Engine Kinematics & DOHC Valvetrain Timing
+
+A four-stroke inline-four internal combustion engine completes intake, compression, power, and exhaust across 720 degrees of crankshaft rotation in a 1-3-4-2 firing order while dual overhead camshafts rotate at half crankshaft speed to actuate intake and exhaust valves.

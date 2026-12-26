@@ -618,7 +618,10 @@ describe('Wave 2A — M1.1 / M2 / M3 Core Subsystems & RPC Integration', () => {
       courseId: installed.result!.courseId,
     });
     expect(lessons.ok).toBe(true);
-    expect(lessons.result!.lessons).toHaveLength(4);
+    expect(lessons.result!.lessons).toHaveLength(5);
+    expect(
+      lessons.result!.lessons.some((l) => l.title.includes('4-Stroke Engine')),
+    ).toBe(true);
 
     const visualKinds = new Set<string>();
     for (const l of lessons.result!.lessons) {

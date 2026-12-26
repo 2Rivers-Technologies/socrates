@@ -1,0 +1,74 @@
+{
+  "title": "Interactive 3D Turbocharged DOHC Inline-4 Engine — Live 4-Stroke Kinematics",
+  "subtitle": "Try Expand + X-Ray or Cutaway Z to inspect 1-3-4-2 pistons, 2:1 DOHC valves & live spark combustion",
+  "preset": "four_stroke_engine",
+  "animationKind": "engine_cycle",
+  "cutawayEnabled": true,
+  "sourceCitationId": "src-showcase-ref",
+  "parts": [
+    {
+      "id": "engine-block",
+      "label": "Cast Aluminum Engine Block",
+      "color": "#94a3b8",
+      "description": "Bead-blasted A356 aluminum monoblock housing four precision-honed cross-hatch steel cylinder liners and main bearing saddles."
+    },
+    {
+      "id": "cylinder-head",
+      "label": "DOHC Cylinder Head & Valve Cover",
+      "color": "#dc2626",
+      "description": "16-valve crossflow billet head topped by a red wrinkle-coat twin-cam cover with cooling fins and four coil-on-plug ignition packs."
+    },
+    {
+      "id": "crankshaft",
+      "label": "Forged Crankshaft & Flywheel",
+      "color": "#64748b",
+      "interior": true,
+      "description": "180° flat-plane forged crankshaft converting reciprocating piston force into torque in 1-3-4-2 firing order with rear starter ring flywheel."
+    },
+    {
+      "id": "pistons-rods",
+      "label": "Forged Pistons & H-Beam Conrods",
+      "color": "#e2e8f0",
+      "interior": true,
+      "description": "Four domed aluminum pistons with triple compression/oil rings linked by forged H-beam rods obeying exact slider-crank kinematics."
+    },
+    {
+      "id": "combustion-chambers",
+      "label": "4-Stroke Combustion & Spark Ignition",
+      "color": "#f97316",
+      "interior": true,
+      "description": "Live thermodynamic cycle: blue Intake mist → warm Compression → electric-blue TDC spark & incandescent orange-gold Power expansion → Exhaust."
+    },
+    {
+      "id": "valvetrain-dohc",
+      "label": "DOHC Camshafts, Valves & Springs",
+      "color": "#fbbf24",
+      "interior": true,
+      "description": "Dual overhead camshafts rotating at exact 2:1 crank-to-cam ratio, opening intake and exhaust poppet valves against helical coil springs."
+    },
+    {
+      "id": "exhaust-headers",
+      "label": "4-into-1 Exhaust Headers & Turbo",
+      "color": "#d97706",
+      "description": "Equal-length mandrel-bent stainless headers feeding a compact exhaust turbine and spun aluminum compressor snail."
+    },
+    {
+      "id": "intake-manifold",
+      "label": "Intake Plenum & Throttle Body",
+      "color": "#38bdf8",
+      "description": "Cast intake plenum and four tuned runners feeding pressurized air-fuel charge through a machined CNC butterfly throttle body."
+    },
+    {
+      "id": "timing-drive",
+      "label": "DOHC Timing Belt & Billet Gears",
+      "color": "#eab308",
+      "description": "Anodized 2:1 cam sprockets and crank gear synchronized by a toothed belt to keep valve events locked to piston position."
+    },
+    {
+      "id": "oil-pan",
+      "label": "Finned Cast Aluminum Oil Sump",
+      "color": "#475569",
+      "description": "Deep-sump finned aluminum oil pan cooling and collecting engine lubricant returned from main bearings and cylinder walls."
+    }
+  ]
+}

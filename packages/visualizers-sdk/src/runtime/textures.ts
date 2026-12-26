@@ -12,7 +12,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Tileable 2D value noise + FBM for organic tissue & surface micro-detail. */
+/** Tileable 2D value noise + 4-octave FBM for organic tissue & metal micro-grain. */
 function createTileableNoise(size: number, seed: number): (u: number, v: number) => number {
   const rand = mulberry32(seed);
   const grid = new Float32Array(size * size);
@@ -55,6 +55,53 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [c, ctx];
 }
 
+/**
+ * Converts a grayscale heightfield canvas into a true tangent-space RGB normal map
+ * using a seamless tileable 3x3 Sobel filter. Produces dramatically crisper micro-relief
+ * specular lighting than basic bumpMap screen-space derivatives.
+ */
+function heightToNormalCanvas(src: HTMLCanvasElement, strength = 2.4): HTMLCanvasElement {
+  const w = src.width;
+  const h = src.height;
+  const srcCtx = src.getContext('2d')!;
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+  const [outC, outCtx] = makeCanvas(w, h);
+  const outImg = outCtx.createImageData(w, h);
+  const out = outImg.data;
+
+  const hAt = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return srcData[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = hAt(x - 1, y - 1);
+      const t = hAt(x, y - 1);
+      const tr = hAt(x + 1, y - 1);
+      const l = hAt(x - 1, y);
+      const r = hAt(x + 1, y);
+      const bl = hAt(x - 1, y + 1);
+      const b = hAt(x, y + 1);
+      const br = hAt(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * w + x) * 4;
+      out[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      out[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      out[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      out[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return outC;
+}
+
 function toTexture(
   canvas: HTMLCanvasElement,
   isColor: boolean,
@@ -73,27 +120,40 @@ function toTexture(
 
 export interface MaterialTextureSet {
   myocardiumMap: THREE.CanvasTexture;
+  myocardiumNormal: THREE.CanvasTexture;
   myocardiumBump: THREE.CanvasTexture;
   myocardiumRoughness: THREE.CanvasTexture;
   endocardiumMap: THREE.CanvasTexture;
+  endocardiumNormal: THREE.CanvasTexture;
   endocardiumBump: THREE.CanvasTexture;
+  vesselNormal: THREE.CanvasTexture;
   vesselBump: THREE.CanvasTexture;
   valveMap: THREE.CanvasTexture;
+  valveNormal: THREE.CanvasTexture;
   valveBump: THREE.CanvasTexture;
   carbonMap: THREE.CanvasTexture;
+  carbonNormal: THREE.CanvasTexture;
   carbonBump: THREE.CanvasTexture;
   carbonRoughness: THREE.CanvasTexture;
+  brushedMetalNormal: THREE.CanvasTexture;
   brushedMetalBump: THREE.CanvasTexture;
+  castAlumMap: THREE.CanvasTexture;
+  castAlumNormal: THREE.CanvasTexture;
+  castAlumRoughness: THREE.CanvasTexture;
+  honedSteelNormal: THREE.CanvasTexture;
   copperCoilMap: THREE.CanvasTexture;
+  copperCoilNormal: THREE.CanvasTexture;
   copperCoilBump: THREE.CanvasTexture;
   pcbMap: THREE.CanvasTexture;
+  pcbNormal: THREE.CanvasTexture;
   pcbBump: THREE.CanvasTexture;
+  studioFloorMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
 /**
- * Generates high-resolution procedural PBR textures offline on 2D canvases.
- * Zero network fetches, zero external assets, pure MIT procedural synthesis.
+ * Generates high-resolution procedural PBR textures + Sobel tangent-space normal maps
+ * completely offline on 2D canvases (zero network fetches, pure MIT procedural synthesis).
  */
 export function createProceduralTextureSet(): MaterialTextureSet {
   const all: THREE.CanvasTexture[] = [];
@@ -102,7 +162,7 @@ export function createProceduralTextureSet(): MaterialTextureSet {
     return t;
   };
 
-  // 1. Myocardium (cardiac muscle): helical striated fibers + subtle capillaries + wet roughness
+  // 1. Myocardium (cardiac muscle): helical striated fibers + capillaries + true normal map
   const myoSize = 512;
   const [myoColC, myoColCtx] = makeCanvas(myoSize, myoSize);
   const [myoBmpC, myoBmpCtx] = makeCanvas(myoSize, myoSize);
@@ -120,31 +180,26 @@ export function createProceduralTextureSet(): MaterialTextureSet {
       const u = x / myoSize;
       const n1 = fbm1(u, v);
       const n2 = fbm2(u * 2, v * 2);
-      // Helical striated myocardial muscle bundles
-      const fiberWave = Math.sin((u * 18 + v * 42 + n1 * 4.2) * Math.PI * 2) * 0.5 + 0.5;
-      const fineFiber = Math.sin((u * 54 + v * 120 + n2 * 3.0) * Math.PI * 2) * 0.5 + 0.5;
-      const striation = fiberWave * 0.65 + fineFiber * 0.35;
-
-      // Subtle epicardial sheen & capillary tone modulation
+      const fiberWave = Math.sin((u * 18 + v * 44 + n1 * 4.2) * Math.PI * 2) * 0.5 + 0.5;
+      const fineFiber = Math.sin((u * 56 + v * 124 + n2 * 3.0) * Math.PI * 2) * 0.5 + 0.5;
+      const striation = fiberWave * 0.64 + fineFiber * 0.36;
       const mottle = n1 * 0.55 + n2 * 0.45;
       const idx = (y * myoSize + x) * 4;
 
-      // Rich organic deep crimson-terracotta muscle base (tinted further by material color)
-      const baseR = 205 + (striation - 0.5) * 34 + (mottle - 0.5) * 28;
-      const baseG = 166 + (striation - 0.5) * 26 + (mottle - 0.5) * 30;
-      const baseB = 162 + (striation - 0.5) * 22 + (mottle - 0.5) * 24;
+      const baseR = 208 + (striation - 0.5) * 34 + (mottle - 0.5) * 30;
+      const baseG = 164 + (striation - 0.5) * 28 + (mottle - 0.5) * 32;
+      const baseB = 158 + (striation - 0.5) * 24 + (mottle - 0.5) * 26;
 
       colImg.data[idx] = Math.max(120, Math.min(255, baseR));
-      colImg.data[idx + 1] = Math.max(95, Math.min(235, baseG));
-      colImg.data[idx + 2] = Math.max(95, Math.min(230, baseB));
+      colImg.data[idx + 1] = Math.max(92, Math.min(232, baseG));
+      colImg.data[idx + 2] = Math.max(90, Math.min(228, baseB));
       colImg.data[idx + 3] = 255;
 
-      const bump = Math.max(0, Math.min(255, Math.round((striation * 0.6 + n2 * 0.4) * 255)));
+      const bump = Math.max(0, Math.min(255, Math.round((striation * 0.62 + n2 * 0.38) * 255)));
       bmpImg.data[idx] = bmpImg.data[idx + 1] = bmpImg.data[idx + 2] = bump;
       bmpImg.data[idx + 3] = 255;
 
-      // Wet epicardium roughness: low (glossy) in highlights, slightly rougher in micro-grooves
-      const rough = Math.max(55, Math.min(185, Math.round((0.28 + (1 - striation) * 0.24 + n1 * 0.14) * 255)));
+      const rough = Math.max(48, Math.min(182, Math.round((0.24 + (1 - striation) * 0.26 + n1 * 0.14) * 255)));
       rghImg.data[idx] = rghImg.data[idx + 1] = rghImg.data[idx + 2] = rough;
       rghImg.data[idx + 3] = 255;
     }
@@ -155,23 +210,24 @@ export function createProceduralTextureSet(): MaterialTextureSet {
 
   // Subtle epicardial capillary micro-veins painted onto myocardium albedo
   const randCap = mulberry32(9917);
-  myoColCtx.strokeStyle = 'rgba(95, 18, 28, 0.26)';
+  myoColCtx.strokeStyle = 'rgba(85, 16, 26, 0.28)';
   myoColCtx.lineCap = 'round';
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 48; i++) {
     let px = randCap() * myoSize;
     let py = randCap() * myoSize;
     let angle = randCap() * Math.PI * 2;
     myoColCtx.lineWidth = 0.6 + randCap() * 1.4;
     myoColCtx.beginPath();
     myoColCtx.moveTo(px, py);
-    for (let s = 0; s < 14; s++) {
-      angle += (randCap() - 0.5) * 0.7;
+    for (let s = 0; s < 16; s++) {
+      angle += (randCap() - 0.5) * 0.72;
       px += Math.cos(angle) * 9;
       py += Math.sin(angle) * 9;
       myoColCtx.lineTo(px, py);
     }
     myoColCtx.stroke();
   }
+  const myoNormC = heightToNormalCanvas(myoBmpC, 2.2);
 
   // 2. Endocardium / Trabeculae carneae interior texture
   const [endoColC, endoColCtx] = makeCanvas(512, 512);
@@ -184,12 +240,11 @@ export function createProceduralTextureSet(): MaterialTextureSet {
       const u = x / 512;
       const v = y / 512;
       const n = endoFbm(u, v);
-      // Ridged trabecular mesh pattern
       const ridge = 1 - Math.abs(Math.sin((u * 14 + n * 3.5) * Math.PI) * Math.cos((v * 14 - n * 3.2) * Math.PI));
       const idx = (y * 512 + x) * 4;
-      eCol.data[idx] = Math.round(135 + ridge * 68);
-      eCol.data[idx + 1] = Math.round(45 + ridge * 38);
-      eCol.data[idx + 2] = Math.round(52 + ridge * 36);
+      eCol.data[idx] = Math.round(135 + ridge * 70);
+      eCol.data[idx + 1] = Math.round(42 + ridge * 38);
+      eCol.data[idx + 2] = Math.round(50 + ridge * 36);
       eCol.data[idx + 3] = 255;
       const bv = Math.round(ridge * 255);
       eBmp.data[idx] = eBmp.data[idx + 1] = eBmp.data[idx + 2] = bv;
@@ -198,8 +253,9 @@ export function createProceduralTextureSet(): MaterialTextureSet {
   }
   endoColCtx.putImageData(eCol, 0, 0);
   endoBmpCtx.putImageData(eBmp, 0, 0);
+  const endoNormC = heightToNormalCanvas(endoBmpC, 3.0);
 
-  // 3. Vessel wall subtle longitudinal elastic bump
+  // 3. Vessel wall subtle longitudinal elastic texture
   const [vesC, vesCtx] = makeCanvas(256, 256);
   const vFbm = createTileableNoise(16, 3031);
   const vImg = vesCtx.createImageData(256, 256);
@@ -215,6 +271,7 @@ export function createProceduralTextureSet(): MaterialTextureSet {
     }
   }
   vesCtx.putImageData(vImg, 0, 0);
+  const vesNormC = heightToNormalCanvas(vesC, 1.5);
 
   // 4. Collagen Valve Leaflet texture
   const [valColC, valColCtx] = makeCanvas(256, 256);
@@ -240,8 +297,9 @@ export function createProceduralTextureSet(): MaterialTextureSet {
   }
   valColCtx.putImageData(vcImg, 0, 0);
   valBmpCtx.putImageData(vbImg, 0, 0);
+  const valNormC = heightToNormalCanvas(valBmpC, 1.8);
 
-  // 5. 3K 2x2 Twill Woven Carbon Fiber (Albedo + Bump + Anisotropic Roughness)
+  // 5. 3K 2x2 Twill Woven Carbon Fiber (Albedo + True Normal Map + Anisotropic Roughness)
   const cfSize = 512;
   const [cfColC, cfColCtx] = makeCanvas(cfSize, cfSize);
   const [cfBmpC, cfBmpCtx] = makeCanvas(cfSize, cfSize);
@@ -249,35 +307,33 @@ export function createProceduralTextureSet(): MaterialTextureSet {
   const cfCol = cfColCtx.createImageData(cfSize, cfSize);
   const cfBmp = cfBmpCtx.createImageData(cfSize, cfSize);
   const cfRgh = cfRghCtx.createImageData(cfSize, cfSize);
-  const cell = 16; // 32 cells across 512px
+  const cell = 16;
   for (let y = 0; y < cfSize; y++) {
     for (let x = 0; x < cfSize; x++) {
       const cx = Math.floor(x / cell);
       const cy = Math.floor(y / cell);
       const lx = (x % cell) / cell;
       const ly = (y % cell) / cell;
-      // 2x2 twill pattern: shifts diagonally every row
       const phase = (cx + cy) % 4;
       const isWarp = phase < 2;
       const profile = isWarp
         ? Math.sin(ly * Math.PI) * (0.85 + 0.15 * Math.sin(lx * Math.PI))
         : Math.sin(lx * Math.PI) * (0.85 + 0.15 * Math.sin(ly * Math.PI));
-      // Subtle parallel micro-filament sheen
       const filament = isWarp
         ? Math.sin(lx * Math.PI * 10) * 0.08
         : Math.sin(ly * Math.PI * 10) * 0.08;
-      const shade = isWarp ? 42 + profile * 34 + filament * 30 : 28 + profile * 26 + filament * 26;
+      const shade = isWarp ? 44 + profile * 36 + filament * 30 : 28 + profile * 28 + filament * 26;
       const idx = (y * cfSize + x) * 4;
-      cfCol.data[idx] = Math.max(16, Math.min(105, Math.round(shade)));
-      cfCol.data[idx + 1] = Math.max(18, Math.min(112, Math.round(shade * 1.04)));
-      cfCol.data[idx + 2] = Math.max(22, Math.min(124, Math.round(shade * 1.12)));
+      cfCol.data[idx] = Math.max(16, Math.min(110, Math.round(shade)));
+      cfCol.data[idx + 1] = Math.max(18, Math.min(116, Math.round(shade * 1.04)));
+      cfCol.data[idx + 2] = Math.max(22, Math.min(128, Math.round(shade * 1.12)));
       cfCol.data[idx + 3] = 255;
 
-      const b = Math.max(0, Math.min(255, Math.round(profile * 240)));
+      const b = Math.max(0, Math.min(255, Math.round(profile * 245)));
       cfBmp.data[idx] = cfBmp.data[idx + 1] = cfBmp.data[idx + 2] = b;
       cfBmp.data[idx + 3] = 255;
 
-      const r = isWarp ? 65 + Math.round((1 - profile) * 70) : 105 + Math.round((1 - profile) * 70);
+      const r = isWarp ? 58 + Math.round((1 - profile) * 72) : 102 + Math.round((1 - profile) * 70);
       cfRgh.data[idx] = cfRgh.data[idx + 1] = cfRgh.data[idx + 2] = r;
       cfRgh.data[idx + 3] = 255;
     }
@@ -285,19 +341,74 @@ export function createProceduralTextureSet(): MaterialTextureSet {
   cfColCtx.putImageData(cfCol, 0, 0);
   cfBmpCtx.putImageData(cfBmp, 0, 0);
   cfRghCtx.putImageData(cfRgh, 0, 0);
+  const cfNormC = heightToNormalCanvas(cfBmpC, 2.8);
 
-  // 6. Brushed Anodized Metal bump map
+  // 6. Brushed Anodized Metal normal & bump map
   const [metC, metCtx] = makeCanvas(256, 256);
   const randMet = mulberry32(8191);
   metCtx.fillStyle = '#808080';
   metCtx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y++) {
-    const lum = 105 + Math.round(randMet() * 50);
+    const lum = 100 + Math.round(randMet() * 58);
     metCtx.fillStyle = `rgb(${lum},${lum},${lum})`;
     metCtx.fillRect(0, y, 256, 1);
   }
+  const metNormC = heightToNormalCanvas(metC, 1.4);
 
-  // 7. Wound Enameled Copper Stator Coils
+  // 7. Sand-Blasted Cast Aluminum (for Engine Block, Cylinder Head, Intake & Oil Pan)
+  const [castColC, castColCtx] = makeCanvas(512, 512);
+  const [castBmpC, castBmpCtx] = makeCanvas(512, 512);
+  const [castRghC, castRghCtx] = makeCanvas(512, 512);
+  const castFbm = createTileableNoise(32, 6241);
+  const randGrain = mulberry32(6247);
+  const caCol = castColCtx.createImageData(512, 512);
+  const caBmp = castBmpCtx.createImageData(512, 512);
+  const caRgh = castRghCtx.createImageData(512, 512);
+  for (let y = 0; y < 512; y++) {
+    for (let x = 0; x < 512; x++) {
+      const u = x / 512;
+      const v = y / 512;
+      const macro = castFbm(u, v);
+      const grain = randGrain();
+      const h = macro * 0.45 + grain * 0.55;
+      const idx = (y * 512 + x) * 4;
+      const shade = Math.round(172 + (h - 0.5) * 42);
+      caCol.data[idx] = shade;
+      caCol.data[idx + 1] = Math.min(255, shade + 4);
+      caCol.data[idx + 2] = Math.min(255, shade + 10);
+      caCol.data[idx + 3] = 255;
+      const bv = Math.round(h * 255);
+      caBmp.data[idx] = caBmp.data[idx + 1] = caBmp.data[idx + 2] = bv;
+      caBmp.data[idx + 3] = 255;
+      const rv = Math.round((0.36 + (1 - h) * 0.22) * 255);
+      caRgh.data[idx] = caRgh.data[idx + 1] = caRgh.data[idx + 2] = rv;
+      caRgh.data[idx + 3] = 255;
+    }
+  }
+  castColCtx.putImageData(caCol, 0, 0);
+  castBmpCtx.putImageData(caBmp, 0, 0);
+  castRghCtx.putImageData(caRgh, 0, 0);
+  const castNormC = heightToNormalCanvas(castBmpC, 1.9);
+
+  // 8. 45-degree Cross-Hatch Honed Steel (cylinder liners & machined bores)
+  const [honC, honCtx] = makeCanvas(256, 256);
+  honCtx.fillStyle = '#808080';
+  honCtx.fillRect(0, 0, 256, 256);
+  honCtx.strokeStyle = 'rgba(220,220,220,0.42)';
+  honCtx.lineWidth = 1;
+  for (let i = -256; i < 512; i += 6) {
+    honCtx.beginPath();
+    honCtx.moveTo(i, 0);
+    honCtx.lineTo(i + 256, 256);
+    honCtx.stroke();
+    honCtx.beginPath();
+    honCtx.moveTo(i + 256, 0);
+    honCtx.lineTo(i, 256);
+    honCtx.stroke();
+  }
+  const honNormC = heightToNormalCanvas(honC, 1.3);
+
+  // 9. Wound Enameled Copper Stator Coils
   const [copColC, copColCtx] = makeCanvas(256, 256);
   const [copBmpC, copBmpCtx] = makeCanvas(256, 256);
   for (let y = 0; y < 256; y++) {
@@ -311,8 +422,9 @@ export function createProceduralTextureSet(): MaterialTextureSet {
     copBmpCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
     copBmpCtx.fillRect(0, y, 256, 1);
   }
+  const copNormC = heightToNormalCanvas(copBmpC, 2.5);
 
-  // 8. Matte Dark Solder-Mask PCB with Gold Traces & Copper Vias
+  // 10. Matte Dark Solder-Mask PCB with Gold Traces & Copper Vias
   const [pcbColC, pcbColCtx] = makeCanvas(512, 512);
   const [pcbBmpC, pcbBmpCtx] = makeCanvas(512, 512);
   pcbColCtx.fillStyle = '#0e3528';
@@ -320,7 +432,6 @@ export function createProceduralTextureSet(): MaterialTextureSet {
   pcbBmpCtx.fillStyle = '#606060';
   pcbBmpCtx.fillRect(0, 0, 512, 512);
 
-  // Fine copper traces under solder mask
   const randPcb = mulberry32(2026);
   pcbColCtx.strokeStyle = '#18543f';
   pcbBmpCtx.strokeStyle = '#b0b0b0';
@@ -342,7 +453,6 @@ export function createProceduralTextureSet(): MaterialTextureSet {
     pcbBmpCtx.lineTo(x0 + dx + 16, y0 + dy);
     pcbBmpCtx.stroke();
   }
-  // Gold edge solder pads & vias
   for (let i = 0; i < 16; i++) {
     const px = 28 + i * 29;
     pcbColCtx.fillStyle = '#d4a648';
@@ -364,24 +474,69 @@ export function createProceduralTextureSet(): MaterialTextureSet {
     pcbColCtx.arc(vx, vy, 2, 0, Math.PI * 2);
     pcbColCtx.fill();
   }
+  const pcbNormC = heightToNormalCanvas(pcbBmpC, 2.0);
+
+  // 11. Subtle Radial Studio Pedestal Disc (museum-grade engineering reference grid)
+  const [flrC, flrCtx] = makeCanvas(512, 512);
+  flrCtx.clearRect(0, 0, 512, 512);
+  const cx = 256;
+  const cy = 256;
+  const radGrad = flrCtx.createRadialGradient(cx, cy, 10, cx, cy, 248);
+  radGrad.addColorStop(0, 'rgba(148, 178, 224, 0.12)');
+  radGrad.addColorStop(0.55, 'rgba(110, 145, 200, 0.05)');
+  radGrad.addColorStop(1, 'rgba(110, 145, 200, 0.0)');
+  flrCtx.fillStyle = radGrad;
+  flrCtx.fillRect(0, 0, 512, 512);
+  for (const r of [72, 136, 198, 242]) {
+    flrCtx.strokeStyle = r === 198 ? 'rgba(125, 175, 235, 0.22)' : 'rgba(125, 175, 235, 0.11)';
+    flrCtx.lineWidth = r === 198 ? 1.5 : 1;
+    flrCtx.beginPath();
+    flrCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    flrCtx.stroke();
+  }
+  flrCtx.strokeStyle = 'rgba(125, 175, 235, 0.10)';
+  flrCtx.lineWidth = 1;
+  for (let a = 0; a < 12; a++) {
+    const rad = (a / 12) * Math.PI * 2;
+    flrCtx.beginPath();
+    flrCtx.moveTo(cx + Math.cos(rad) * 72, cy + Math.sin(rad) * 72);
+    flrCtx.lineTo(cx + Math.cos(rad) * 242, cy + Math.sin(rad) * 242);
+    flrCtx.stroke();
+  }
+  const floorTex = new THREE.CanvasTexture(flrC);
+  floorTex.colorSpace = THREE.SRGBColorSpace;
+  floorTex.needsUpdate = true;
 
   return {
     myocardiumMap: reg(toTexture(myoColC, true, 2, 2)),
+    myocardiumNormal: reg(toTexture(myoNormC, false, 2, 2)),
     myocardiumBump: reg(toTexture(myoBmpC, false, 2, 2)),
     myocardiumRoughness: reg(toTexture(myoRghC, false, 2, 2)),
     endocardiumMap: reg(toTexture(endoColC, true, 2, 2)),
+    endocardiumNormal: reg(toTexture(endoNormC, false, 2, 2)),
     endocardiumBump: reg(toTexture(endoBmpC, false, 2, 2)),
+    vesselNormal: reg(toTexture(vesNormC, false, 2, 4)),
     vesselBump: reg(toTexture(vesC, false, 2, 4)),
     valveMap: reg(toTexture(valColC, true, 1, 1)),
+    valveNormal: reg(toTexture(valNormC, false, 1, 1)),
     valveBump: reg(toTexture(valBmpC, false, 1, 1)),
     carbonMap: reg(toTexture(cfColC, true, 3, 3)),
+    carbonNormal: reg(toTexture(cfNormC, false, 3, 3)),
     carbonBump: reg(toTexture(cfBmpC, false, 3, 3)),
     carbonRoughness: reg(toTexture(cfRghC, false, 3, 3)),
+    brushedMetalNormal: reg(toTexture(metNormC, false, 2, 2)),
     brushedMetalBump: reg(toTexture(metC, false, 2, 2)),
+    castAlumMap: reg(toTexture(castColC, true, 3, 3)),
+    castAlumNormal: reg(toTexture(castNormC, false, 3, 3)),
+    castAlumRoughness: reg(toTexture(castRghC, false, 3, 3)),
+    honedSteelNormal: reg(toTexture(honNormC, false, 3, 3)),
     copperCoilMap: reg(toTexture(copColC, true, 2, 2)),
+    copperCoilNormal: reg(toTexture(copNormC, false, 2, 2)),
     copperCoilBump: reg(toTexture(copBmpC, false, 2, 2)),
     pcbMap: reg(toTexture(pcbColC, true, 1, 1)),
+    pcbNormal: reg(toTexture(pcbNormC, false, 1, 1)),
     pcbBump: reg(toTexture(pcbBmpC, false, 1, 1)),
+    studioFloorMap: reg(floorTex),
     dispose() {
       for (const t of all) t.dispose();
     },
@@ -389,57 +544,57 @@ export function createProceduralTextureSet(): MaterialTextureSet {
 }
 
 /**
- * Creates a crisp Studio Softbox HDR-like PMREM environment map completely
- * offline. Gives wet cardiac tissue lifelike glossy highlights and gives
- * CNC aluminum / 3K carbon realistic directional metallic reflections.
+ * Multi-softbox HDR-intensity Studio PMREM Environment.
+ * Six directional light panels + subtle overhead softbox ring produce natural
+ * automotive/medical specular wraps on curved wet tissue, chrome, and carbon fiber.
  */
 export function createStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x0d111a);
+  envScene.background = new THREE.Color(0x0c1018);
 
-  // Subtle ambient enclosure
-  const roomGeo = new THREE.BoxGeometry(24, 16, 24);
-  const roomMat = new THREE.MeshBasicMaterial({ color: 0x161b26, side: THREE.BackSide });
+  const roomGeo = new THREE.BoxGeometry(26, 18, 26);
+  const roomMat = new THREE.MeshBasicMaterial({ color: 0x141a26, side: THREE.BackSide });
   envScene.add(new THREE.Mesh(roomGeo, roomMat));
 
-  // Large warm-white overhead key softbox
-  const keyPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(11, 7),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 3.3, 3.15), side: THREE.DoubleSide }),
-  );
-  keyPanel.position.set(4, 7.2, 5);
-  keyPanel.lookAt(0, 0, 0);
-  envScene.add(keyPanel);
+  const addPanel = (
+    w: number,
+    h: number,
+    pos: [number, number, number],
+    rgb: [number, number, number],
+  ): void => {
+    const p = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(rgb[0], rgb[1], rgb[2]),
+        side: THREE.DoubleSide,
+      }),
+    );
+    p.position.set(pos[0], pos[1], pos[2]);
+    p.lookAt(0, 0, 0);
+    envScene.add(p);
+  };
 
+  // Overhead warm-white main softbox
+  addPanel(12, 7.5, [4.2, 7.8, 5.2], [3.8, 3.65, 3.45]);
+  // Overhead secondary specular strip (creates classic automotive studio highlight stripe!)
+  addPanel(14, 1.8, [-1.0, 8.2, -1.5], [2.9, 3.1, 3.4]);
   // Cool clinical cyan-blue left rim strip
-  const rimLeft = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.5, 9),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 2.0, 3.2), side: THREE.DoubleSide }),
-  );
-  rimLeft.position.set(-9.5, 2.5, -2.5);
-  rimLeft.lookAt(0, 0, 0);
-  envScene.add(rimLeft);
-
-  // Warm rose-amber right accent fill
-  const fillRight = new THREE.Mesh(
-    new THREE.PlaneGeometry(5, 7),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.7, 1.45), side: THREE.DoubleSide }),
-  );
-  fillRight.position.set(9.5, 0.5, -3.5);
-  fillRight.lookAt(0, 0, 0);
-  envScene.add(fillRight);
-
-  // Subtle floor bounce panel so undersides never clip to pure black
+  addPanel(4.5, 10, [-10.5, 2.5, -2.5], [1.35, 2.25, 3.6]);
+  // Warm amber-rose right rim accent
+  addPanel(5.5, 8.0, [10.5, 1.0, -3.5], [2.7, 1.85, 1.45]);
+  // Front-low soft fill so dark undersides keep rich detail
+  addPanel(9.0, 4.5, [0, -3.5, 10.5], [1.1, 1.18, 1.32]);
+  // Floor bounce
   const floorBounce = new THREE.Mesh(
-    new THREE.PlaneGeometry(14, 14),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 0.62, 0.75), side: THREE.DoubleSide }),
+    new THREE.PlaneGeometry(16, 16),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.58, 0.66, 0.8), side: THREE.DoubleSide }),
   );
-  floorBounce.position.set(0, -7.2, 0);
+  floorBounce.position.set(0, -8.2, 0);
   floorBounce.rotation.x = -Math.PI / 2;
   envScene.add(floorBounce);
 
-  const target = pmrem.fromScene(envScene, 0.035);
+  const target = pmrem.fromScene(envScene, 0.03);
   roomGeo.dispose();
   roomMat.dispose();
   pmrem.dispose();

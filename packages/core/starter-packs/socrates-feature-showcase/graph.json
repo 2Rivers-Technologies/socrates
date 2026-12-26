@@ -135,6 +135,28 @@
           ]
         }
       ]
+    },
+    {
+      "id": "concept-showcase-engine-3d",
+      "canonicalKey": "showcase.four_stroke_engine_kinematics",
+      "slug": "four-stroke-engine-kinematics",
+      "title": "4-Stroke DOHC Inline-4 Engine Kinematics & Firing Order",
+      "domain": "All-Features Sandbox · Demo",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-showcase-engine-4stroke",
+          "kind": "fact",
+          "statement": "A four-stroke inline-four engine spans 720 degrees of crank rotation in 1-3-4-2 firing order with DOHC camshafts turning at half crankshaft speed.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§5 4-Stroke Engine Kinematics",
+              "excerpt": "A four-stroke inline-four internal combustion engine completes intake, compression, power, and exhaust across 720 degrees of crankshaft rotation in a 1-3-4-2 firing order while dual overhead camshafts rotate at half crankshaft speed to actuate intake and exhaust valves."
+            }
+          ]
+        }
+      ]
     }
   ],
   "edges": [
