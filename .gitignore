@@ -16,3 +16,4 @@ private/
 secrets.vault.enc
 .DS_Store
 coverage/
+packages/visualizers-sdk/src/plugins/three-cad-bundle.generated.ts

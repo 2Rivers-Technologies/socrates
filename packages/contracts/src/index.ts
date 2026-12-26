@@ -116,6 +116,9 @@ export interface VisualizerHostToPlugin {
   'viz.setAnimationPhase': { phase: number; playing: boolean };
   'viz.setStep': { stepIndex: number };
   'viz.focusCamera': { targetPartId?: string; preset?: string };
+  'viz.setRenderMode'?: { mode: 'studio' | 'xray' | 'wireframe' };
+  'viz.setBackdrop'?: { theme: 'dark' | 'light' };
+  'viz.isolatePart'?: { partId: string | null };
   'viz.snapshot': { width: number; height: number };
   'code.run': {
     language: 'python' | 'c' | 'cpp' | 'sql' | 'javascript';
@@ -129,16 +132,20 @@ export interface VisualizerHostToPlugin {
 export interface VisualizerPluginToHost {
   'viz.ready': {
     capabilities: VisualizerCapability[];
-    parts: { id: string; label: string }[];
+    parts: { id: string; label: string; color?: string; description?: string; interior?: boolean }[];
   };
   'viz.partHover': { partId: string | null; label?: string };
-  'viz.partClick': { partId: string; label: string };
+  'viz.partClick': { partId: string; label: string; description?: string };
   'viz.stateChanged': {
     stepIndex?: number;
     explodeFactor?: number;
     labelsVisible?: boolean;
     slicePosition?: number;
     animationPhase?: number;
+    renderMode?: 'studio' | 'xray' | 'wireframe';
+    backdrop?: 'dark' | 'light';
+    isolatedPartId?: string | null;
+    snapshotDataUrl?: string;
   };
   'code.runResult': {
     ok: boolean;

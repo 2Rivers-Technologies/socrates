@@ -192,6 +192,18 @@ export class VisualizerHostController {
     this.post({ type: 'viz.focusCamera', targetPartId, preset });
   }
 
+  setRenderMode(mode: 'studio' | 'xray' | 'wireframe'): void {
+    this.post({ type: 'viz.setRenderMode', mode });
+  }
+
+  setBackdrop(theme: 'dark' | 'light'): void {
+    this.post({ type: 'viz.setBackdrop', theme });
+  }
+
+  isolatePart(partId: string | null): void {
+    this.post({ type: 'viz.isolatePart', partId });
+  }
+
   snapshot(width = 800, height = 600): void {
     this.post({ type: 'viz.snapshot', width, height });
   }

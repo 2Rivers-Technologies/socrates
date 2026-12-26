@@ -12,10 +12,16 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build:runtime": "node scripts/build-three-runtime.mjs",
+    "build": "npm run build:runtime && tsc -p tsconfig.json",
+    "typecheck": "npm run build:runtime && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@socrates/contracts": "0.1.0"
+    "@socrates/contracts": "0.1.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "esbuild": "^0.28.2"
   }
 }

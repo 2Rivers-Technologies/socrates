@@ -1,0 +1,61 @@
+import type * as THREE from 'three';
+
+export type RenderMode = 'studio' | 'xray' | 'wireframe';
+export type BackdropTheme = 'dark' | 'light';
+export type SliceAxis = 'x' | 'y' | 'z';
+
+export interface ScenePartMeta {
+  id: string;
+  label: string;
+  shape?: string;
+  color?: string;
+  center?: [number, number, number];
+  size?: [number, number, number];
+  rotation?: [number, number, number];
+  explodeVector?: [number, number, number];
+  description?: string;
+  interior?: boolean;
+  pulseGroup?: 'atria' | 'ventricles' | 'vessels' | 'rotor' | 'static' | 'valve_av' | 'valve_semi';
+  vertices?: number[];
+  indices?: number[];
+}
+
+export interface ScenePayload {
+  title: string;
+  subtitle?: string;
+  preset?: 'anatomical_heart' | 'cad_drone_assembly';
+  animationKind?: 'cardiac_cycle' | 'exploded_assembly' | 'orbit_flow' | 'none';
+  cutawayEnabled?: boolean;
+  parts?: ScenePartMeta[];
+}
+
+export interface ManagedPart {
+  id: string;
+  label: string;
+  color: string;
+  description: string;
+  interior: boolean;
+  pulseGroup: 'atria' | 'ventricles' | 'vessels' | 'rotor' | 'static' | 'valve_av' | 'valve_semi';
+  group: THREE.Group;
+  basePosition: THREE.Vector3;
+  explodeVector: THREE.Vector3;
+  anchorLocal: THREE.Vector3;
+  meshes: THREE.Mesh[];
+  wireOverlays: THREE.LineSegments[];
+  originalMaterials: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
+  /** Optional custom per-frame animation hook (e.g. valve leaflets, spinning props). */
+  animate?: (phase: number, dt: number, elapsed: number) => void;
+}
+
+export interface BuiltScene {
+  root: THREE.Group;
+  parts: ManagedPart[];
+  defaultCameraPos: THREE.Vector3;
+  defaultTarget: THREE.Vector3;
+  animationKind: 'cardiac_cycle' | 'exploded_assembly' | 'orbit_flow' | 'none';
+  sliceRadius: number;
+}
+
+export function normalizePartKey(id: string): string {
+  return id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+}

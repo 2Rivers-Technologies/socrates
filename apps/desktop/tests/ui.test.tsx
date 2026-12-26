@@ -15,6 +15,7 @@ import { CodeLabPanel } from '../src/renderer/src/components/CodeLabPanel';
 import { FilmDirectorModal } from '../src/renderer/src/components/FilmDirectorModal';
 import { LiveVoiceDefenseModal } from '../src/renderer/src/components/LiveVoiceDefenseModal';
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel';
+import { VisualizerFrame } from '../src/renderer/src/components/VisualizerFrame';
 import type { CoreRpcClientLike } from '../src/renderer/src/lib/core-client';
 import type { SocratesDesktopApi } from '../src/renderer/src/types/global';
 
@@ -663,5 +664,46 @@ describe('Desktop UI (M1 Full Workspace)', () => {
     await waitFor(() => {
       expect(screen.getByText(/Mastery Unlocked \(3\/3 correct\)/i)).toBeTruthy();
     });
+  });
+
+  it('VisualizerFrame 3D studio expands into floating in-app overlay without remounting iframe and closes on Escape', () => {
+    const sample3dB64 = btoa(
+      JSON.stringify({
+        title: 'Anatomical Human Heart',
+        preset: 'anatomical_heart',
+        animationKind: 'cardiac_cycle',
+      }),
+    );
+
+    render(
+      <VisualizerFrame
+        kind="three-cad"
+        title="Interactive 3D Heart"
+        mimeType="application/json"
+        payloadBase64={sample3dB64}
+      />,
+    );
+
+    expect(screen.getByText('3D WebGL PBR')).toBeTruthy();
+    const iframeBefore = screen.getByTitle('Interactive 3D Heart');
+
+    // Toggle X-Ray mode inline
+    const xrayBtn = screen.getByRole('button', { name: /X-Ray/i });
+    fireEvent.click(xrayBtn);
+    expect(xrayBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Expand into floating in-app overlay dialog
+    fireEvent.click(screen.getByRole('button', { name: /Expand fullscreen overlay/i }));
+    const dialog = screen.getByRole('dialog', { name: /Interactive 3D Heart — Expanded Studio View/i });
+    expect(dialog).toBeTruthy();
+    expect(screen.getByRole('group', { name: /Camera angle presets/i })).toBeTruthy();
+
+    // Exact same iframe node preserved (zero WebGL teardown/flicker)
+    expect(screen.getByTitle('Interactive 3D Heart')).toBe(iframeBefore);
+
+    // Escape closes the floating overlay cleanly
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTitle('Interactive 3D Heart')).toBe(iframeBefore);
   });
 });
