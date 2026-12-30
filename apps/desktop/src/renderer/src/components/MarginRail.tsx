@@ -20,6 +20,8 @@ export interface MarginRailProps {
   onCaptureSelection?: () => string;
   surroundingContext?: string;
   onThreadsChange: (threads: MarginThread[], orphanedCount: number) => void;
+  /** Defaults to ON: learners predict before asking AI in the margin. */
+  defaultPredictFirst?: boolean;
 }
 
 export const MarginRail: React.FC<MarginRailProps> = ({
@@ -32,9 +34,13 @@ export const MarginRail: React.FC<MarginRailProps> = ({
   onCaptureSelection,
   surroundingContext,
   onThreadsChange,
+  defaultPredictFirst = true,
 }) => {
   const [anchorQuote, setAnchorQuote] = useState(selectedQuote ?? '');
   const [prompt, setPrompt] = useState('');
+  const [predictFirst, setPredictFirst] = useState(defaultPredictFirst);
+  const [prediction, setPrediction] = useState('');
+  const [quickLookup, setQuickLookup] = useState(false);
   const [mode, setMode] = useState<'when_you_ask' | 'think_with_you' | 'visualize'>('when_you_ask');
   const [creating, setCreating] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -67,6 +73,12 @@ export const MarginRail: React.FC<MarginRailProps> = ({
     const userPrompt = prompt.trim();
     if (!quote || !userPrompt) return;
 
+    const predictionText = prediction.trim();
+    const promptWithPrediction =
+      predictFirst && !quickLookup && predictionText.length > 0
+        ? `My prediction: ${predictionText}\nQuestion: ${userPrompt}`
+        : userPrompt;
+
     setCreating(true);
     setError(null);
     try {
@@ -75,12 +87,14 @@ export const MarginRail: React.FC<MarginRailProps> = ({
         targetId,
         anchorQuote: quote,
         mode,
-        userPrompt,
+        userPrompt: promptWithPrediction,
         surroundingContext,
       });
       const next = [created, ...threads];
       onThreadsChange(next, orphanedCount);
       setPrompt('');
+      setPrediction('');
+      setQuickLookup(false);
       setAnchorQuote('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -135,6 +149,7 @@ export const MarginRail: React.FC<MarginRailProps> = ({
 
         <input
           type="text"
+          dir="auto"
           value={anchorQuote}
           onChange={(e) => setAnchorQuote(e.target.value)}
           placeholder="Highlight text or type a concept/quote..."
@@ -144,12 +159,65 @@ export const MarginRail: React.FC<MarginRailProps> = ({
 
         <textarea
           value={prompt}
+          dir="auto"
           onChange={(e) => setPrompt(e.target.value)}
           placeholder="Ask a question or request an explanation..."
           aria-label="Margin question"
           rows={2}
           className="w-full rounded-xl border border-black/[0.1] bg-[#FBFBFD] px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0071E3] focus:outline-none resize-none"
         />
+
+        {/* Predict-First Gate (UDR Task #7) */}
+        <div className="rounded-xl border border-black/[0.07] bg-white/70 p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              aria-pressed={predictFirst}
+              onClick={() => {
+                setPredictFirst((prev) => !prev);
+                if (predictFirst) setQuickLookup(false);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                predictFirst
+                  ? 'border-[#0071E3]/30 bg-[#0071E3]/10 text-[#0071E3]'
+                  : 'border-black/[0.1] bg-white text-[#6E6E73]'
+              }`}
+            >
+              <span>Predict first ({predictFirst ? 'ON' : 'OFF'})</span>
+            </button>
+            {predictFirst && (
+              <button
+                type="button"
+                aria-pressed={quickLookup}
+                onClick={() => setQuickLookup((prev) => !prev)}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  quickLookup
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border-black/[0.1] bg-white text-[#424245] hover:bg-black/[0.03]'
+                }`}
+              >
+                Quick Lookup (skip)
+              </button>
+            )}
+          </div>
+
+          {predictFirst && !quickLookup && (
+            <input
+              type="text"
+              dir="auto"
+              value={prediction}
+              onChange={(e) => setPrediction(e.target.value)}
+              placeholder="Quick prediction (5+ words): what do you think this means?"
+              aria-label="Quick prediction"
+              className="w-full rounded-lg border border-black/[0.1] bg-[#FBFBFD] px-2.5 py-1.5 text-xs text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0071E3] focus:outline-none"
+            />
+          )}
+          {predictFirst && quickLookup && (
+            <p className="text-[11px] text-emerald-800">
+              Quick Lookup active — pure term definitions skip the prediction gate.
+            </p>
+          )}
+        </div>
 
         <div className="flex items-center justify-between gap-2">
           <select
@@ -221,6 +289,7 @@ export const MarginRail: React.FC<MarginRailProps> = ({
               <div className="flex items-center gap-1.5 pt-1">
                 <input
                   type="text"
+                  dir="auto"
                   value={replyDrafts[thread.id] ?? ''}
                   onChange={(e) =>
                     setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))

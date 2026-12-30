@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Plus, Save, Sparkles } from 'lucide-react';
 import type { CoreRpcResult, MarginThread } from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
+import { RichStudyTextarea } from '../lib/writing-surface';
 import { MarginRail } from './MarginRail';
 
 type NoteSummary = CoreRpcResult<'notes.list'>['notes'][number];
@@ -189,6 +190,7 @@ export const RiddledNotesView: React.FC<RiddledNotesViewProps> = ({ coreClient }
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Note title..."
             aria-label="Note title"
+            dir="auto"
             className="flex-1 text-lg font-semibold text-[#1D1D1F] bg-transparent focus:outline-none"
           />
 
@@ -216,14 +218,14 @@ export const RiddledNotesView: React.FC<RiddledNotesViewProps> = ({ coreClient }
 
         {error && <p className="text-xs text-red-600">{error}</p>}
 
-        <textarea
+        <RichStudyTextarea
           ref={textareaRef}
           value={contentMd}
-          onChange={(e) => setContentMd(e.target.value)}
+          onChange={setContentMd}
           onMouseUp={captureTextareaSelection}
-          placeholder="Write freely in Markdown. Highlight any phrase and click 'Explain in Context' to spawn a margin thread..."
+          placeholder="Write freely in Markdown, LaTeX math ($...$), or any alphabet. Highlight any phrase and click 'Explain in Context' to spawn a margin thread..."
           rows={18}
-          className="w-full bg-transparent text-[15px] leading-[1.75] text-[#1D1D1F] placeholder:text-[#86868B] focus:outline-none resize-y"
+          ariaLabel="Riddled note content"
         />
       </section>
 

@@ -19,6 +19,9 @@ export interface StudySessionViewProps {
   conceptId?: string;
   initialMode: 'alvar_learn' | 'socratic_exam';
   courseTitle?: string;
+  /** 0–3 mastery level; < 2 enables the worked→faded scaffold and novice gate. */
+  conceptMasteryLevel?: number;
+  onBackToBasics?: () => void;
 }
 
 interface TranscriptEntry {
@@ -42,7 +45,10 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
   conceptId,
   initialMode,
   courseTitle,
+  conceptMasteryLevel,
+  onBackToBasics,
 }) => {
+  const [activeMode, setActiveMode] = useState<'alvar_learn' | 'socratic_exam'>(initialMode);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [targetConceptTitle, setTargetConceptTitle] = useState<string | null>(null);
   const [tierUsed, setTierUsed] = useState<StudyTurnResponse['tierUsed']>('zero_ai_offline');
@@ -54,16 +60,39 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Task #2: Socratic Novice Gate state
+  const [socraticGateDismissed, setSocraticGateDismissed] = useState(false);
+  const lowMastery = (conceptMasteryLevel ?? 0) < 2;
+  const gateActive =
+    activeMode === 'socratic_exam' && lowMastery && !socraticGateDismissed;
+
+  // Task #1: Worked → Faded Example state
+  const [workedEnabled, setWorkedEnabled] = useState(lowMastery);
+  const [workedStep, setWorkedStep] = useState<1 | 2>(1);
+  const [fadedAnswer, setFadedAnswer] = useState('');
+  const [fadedCompleted, setFadedCompleted] = useState(false);
+  const [workedSkipped, setWorkedSkipped] = useState(false);
+  const showWorkedPanel =
+    activeMode === 'alvar_learn' && workedEnabled && !fadedCompleted && !workedSkipped;
+
   useEffect(() => {
+    // Do not start strict Socratic turns until the novice gate is cleared.
+    if (gateActive) {
+      setLoading(true);
+      return;
+    }
+
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setSessionId(null);
+    setTranscript([]);
 
     coreClient
       .call('study.startSession', {
         courseId,
         conceptId,
-        mode: initialMode,
+        mode: activeMode,
       })
       .then((res) => {
         if (cancelled) return;
@@ -92,7 +121,7 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [conceptId, coreClient, courseId, initialMode]);
+  }, [activeMode, conceptId, coreClient, courseId, gateActive]);
 
   const submitAction = async (
     action: 'answer' | 'park_and_return' | 'idk',
@@ -152,10 +181,64 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
     }
   };
 
+  if (gateActive) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3 py-1 text-xs font-semibold text-white">
+            <GraduationCap className="h-3.5 w-3.5" />
+            <span>Strict Socratic Exam · No Hints</span>
+          </span>
+        </div>
+
+        <div
+          role="alert"
+          className="apple-card rounded-2xl border border-[#0071E3]/15 bg-[#F5F9FF] p-6 space-y-4"
+        >
+          <div className="space-y-1.5">
+            <h2 className="text-base font-semibold text-[#1D1D1F]">
+              Build a baseline first?
+            </h2>
+            <p className="text-sm leading-relaxed text-[#424245]">
+              Strict Socratic works best after you have a baseline on the fundamentals. If you
+              already know this topic, you can jump straight in.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSocraticGateDismissed(true)}
+              className="rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-medium text-white hover:bg-[#0077ED] cursor-pointer"
+            >
+              Continue Either Way
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (onBackToBasics) {
+                  onBackToBasics();
+                } else {
+                  setActiveMode('alvar_learn');
+                  setWorkedEnabled(true);
+                  setWorkedSkipped(false);
+                  setFadedCompleted(false);
+                  setWorkedStep(1);
+                }
+              }}
+              className="rounded-xl border border-black/[0.1] bg-white px-4 py-2 text-xs font-medium text-[#424245] hover:bg-black/[0.03] cursor-pointer"
+            >
+              Learn the Basics / Back
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="max-w-3xl mx-auto apple-card rounded-2xl p-10 text-center text-sm text-[#6E6E73]">
-        Starting {initialMode === 'socratic_exam' ? 'Strict Socratic Exam' : 'Alvar Deep Loop'}...
+        Starting {activeMode === 'socratic_exam' ? 'Strict Socratic Exam' : 'Alvar Deep Loop'}...
       </div>
     );
   }
@@ -168,12 +251,12 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
           <div className="flex items-center gap-2">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                initialMode === 'socratic_exam'
+                activeMode === 'socratic_exam'
                   ? 'bg-[#1D1D1F] text-white'
                   : 'bg-[#0071E3]/10 text-[#0071E3]'
               }`}
             >
-              {initialMode === 'socratic_exam' ? (
+              {activeMode === 'socratic_exam' ? (
                 <>
                   <GraduationCap className="h-3.5 w-3.5" />
                   <span>Strict Socratic Exam · No Hints</span>
@@ -190,6 +273,29 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
               {tierUsed === 'zero_ai_offline' && <WifiOff className="h-3 w-3" />}
               <span>{TIER_LABELS[tierUsed]}</span>
             </span>
+
+            {activeMode === 'alvar_learn' && (
+              <button
+                type="button"
+                aria-pressed={workedEnabled}
+                onClick={() => {
+                  const next = !workedEnabled;
+                  setWorkedEnabled(next);
+                  if (next) {
+                    setWorkedSkipped(false);
+                    setFadedCompleted(false);
+                    setWorkedStep(1);
+                  }
+                }}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  workedEnabled
+                    ? 'border-[#0071E3]/30 bg-[#0071E3]/10 text-[#0071E3]'
+                    : 'border-black/[0.1] bg-white text-[#6E6E73]'
+                }`}
+              >
+                <span>Worked Example First: {workedEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+            )}
           </div>
           <h1 className="text-lg font-semibold text-[#1D1D1F] pt-1">
             {targetConceptTitle ?? courseTitle ?? 'Study Session'}
@@ -270,7 +376,78 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
         ))}
       </div>
 
-      {/* Input Composer */}
+      {/* Task #1: Worked → Faded Example Panel (Phase 1) */}
+      {showWorkedPanel && (
+        <div className="apple-card rounded-2xl border border-[#0071E3]/15 p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#1D1D1F]">
+              Phase-1 Worked → Faded Example
+            </h2>
+            <button
+              type="button"
+              onClick={() => setWorkedSkipped(true)}
+              className="text-[11px] font-medium text-[#0071E3] hover:underline cursor-pointer"
+            >
+              Skip to Predict
+            </button>
+          </div>
+
+          {workedStep === 1 ? (
+            <div className="rounded-xl bg-[#FBFBFD] border border-black/[0.06] p-4 space-y-2">
+              <div className="text-xs font-semibold text-[#0071E3]">
+                Step 1 · Inspect the worked example mechanism
+              </div>
+              <p className="text-xs leading-relaxed text-[#424245]">
+                Follow each explicit reasoning move in the worked example and notice how the
+                mechanism links cause to effect before trying a prediction on your own.
+              </p>
+              <button
+                type="button"
+                onClick={() => setWorkedStep(2)}
+                className="rounded-xl bg-[#0071E3] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0077ED] cursor-pointer"
+              >
+                Next: Faded Step
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xl bg-[#FBFBFD] border border-black/[0.06] p-4 space-y-2.5">
+              <div className="text-xs font-semibold text-[#0071E3]">
+                Step 2 · Complete one faded key step
+              </div>
+              <p className="text-xs leading-relaxed text-[#424245]">
+                Fill in the missing key step left faded from the worked example. Completing it
+                unlocks unaided PREDICT.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  dir="auto"
+                  value={fadedAnswer}
+                  onChange={(e) => setFadedAnswer(e.target.value)}
+                  aria-label="Faded key step"
+                  placeholder="Write the missing key step..."
+                  className="flex-1 min-w-[220px] rounded-xl border border-black/[0.1] bg-white px-3 py-2 text-sm text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0071E3] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={!fadedAnswer.trim()}
+                  onClick={() => setFadedCompleted(true)}
+                  className="rounded-xl bg-[#0071E3] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#0077ED] disabled:opacity-40 cursor-pointer"
+                >
+                  Complete Faded Step
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showWorkedPanel ? (
+        <div className="rounded-2xl border border-dashed border-black/[0.1] p-5 text-center text-xs text-[#6E6E73]">
+          Complete the faded key step (or Skip to Predict) to unlock unaided PREDICT.
+        </div>
+      ) : (
+      /* Input Composer */
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -278,8 +455,15 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
         }}
         className="apple-card rounded-2xl p-5 space-y-3.5"
       >
+        {activeMode === 'alvar_learn' && (
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#0071E3]">
+            Unaided PREDICT
+            {fadedCompleted ? ' · Worked→Faded complete' : ''}
+          </div>
+        )}
         <textarea
           value={input}
+          dir="auto"
           onChange={(e) => setInput(e.target.value)}
           placeholder="Explain your reasoning step-by-step..."
           rows={3}
@@ -339,6 +523,7 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
           </div>
         </div>
       </form>
+      )}
     </div>
   );
 };

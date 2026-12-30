@@ -142,9 +142,9 @@ describe('@socrates/core daemon & SQLite single-writer kernel', () => {
     const dataDir = makeTempDir();
     const first = runMigrations({ dataDir });
 
-    expect(first.applied).toEqual(['0001_init.sql']);
+    expect(first.applied).toEqual(['0001_init.sql', '0002_pedagogy_udr.sql']);
     expect(first.alreadyApplied).toEqual([]);
-    expect(first.allVersions).toEqual(['0001_init.sql']);
+    expect(first.allVersions).toEqual(['0001_init.sql', '0002_pedagogy_udr.sql']);
 
     const db = new Database(first.dbPath);
     try {
@@ -160,7 +160,7 @@ describe('@socrates/core daemon & SQLite single-writer kernel', () => {
     // Idempotent second run
     const second = runMigrations({ dataDir });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toEqual(['0001_init.sql']);
+    expect(second.alreadyApplied).toEqual(['0001_init.sql', '0002_pedagogy_udr.sql']);
 
     // Checksum drift detection
     const customMigrations = makeTempDir('soc-mig-');

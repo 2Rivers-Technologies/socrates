@@ -221,6 +221,8 @@ function findCyclePath(
 export type AlvarState =
   | 'PROBE'
   | 'PLAN'
+  | 'WORKED_EXAMPLE'
+  | 'FADED_EXAMPLE'
   | 'PREDICT'
   | 'TEACH'
   | 'CHECK'
@@ -233,8 +235,32 @@ export interface AlvarSessionConfig {
   conceptId: string;
   stepId: string;
   initialState?: AlvarState;
+  masteryLevel?: MasteryLevel;
   currentMethod?: string;
   availableMethods?: string[];
+}
+
+export interface WorkedExampleStep {
+  title: string;
+  problemStatement: string;
+  workedSolutionSteps: string[];
+  fadedPrompt: string;
+  expectedFadedStep: string;
+  sourceCitation?: string;
+}
+
+export interface FadedStepOutcome {
+  state: AlvarState;
+  readyForPredict: boolean;
+  feedback: string;
+}
+
+/**
+ * Phase-1 entry state for novices: learners below mastery level 2 start with a
+ * fully worked example before fading scaffolds toward prediction.
+ */
+export function resolveInitialAlvarState(masteryLevel: MasteryLevel): AlvarState {
+  return masteryLevel < 2 ? 'WORKED_EXAMPLE' : 'PROBE';
 }
 
 export interface PredictionSubmission {
@@ -270,6 +296,7 @@ export class AlvarSessionMachine {
   private consecutiveMisses = 0;
   private attemptCount = 0;
   private lastThinkingText: string | undefined;
+  private readonly masteryLevel?: MasteryLevel;
   private readonly currentMethod?: string;
   private readonly availableMethods?: string[];
 
@@ -277,7 +304,12 @@ export class AlvarSessionMachine {
     this.sessionId = config.sessionId;
     this.conceptId = config.conceptId;
     this.stepId = config.stepId;
-    this.state = config.initialState ?? 'PROBE';
+    this.masteryLevel = config.masteryLevel;
+    this.state =
+      config.initialState ??
+      (config.masteryLevel !== undefined && config.masteryLevel < 2
+        ? 'WORKED_EXAMPLE'
+        : 'PROBE');
     this.currentMethod = config.currentMethod;
     this.availableMethods = config.availableMethods;
   }
@@ -288,6 +320,40 @@ export class AlvarSessionMachine {
 
   public getConsecutiveMisses(): number {
     return this.consecutiveMisses;
+  }
+
+  public startPhaseOneForNovice(): AlvarState {
+    this.state = resolveInitialAlvarState(this.masteryLevel ?? 0);
+    return this.state;
+  }
+
+  public beginWorkedExample(): AlvarState {
+    this.state = 'WORKED_EXAMPLE';
+    return this.state;
+  }
+
+  public advanceToFadedExample(): AlvarState {
+    this.state = 'FADED_EXAMPLE';
+    return this.state;
+  }
+
+  public completeFadedStep(correct: boolean): FadedStepOutcome {
+    if (correct) {
+      this.state = 'PREDICT';
+      return {
+        state: this.state,
+        readyForPredict: true,
+        feedback: 'Faded step correct — you are ready to make a prediction.',
+      };
+    }
+
+    this.state = 'WORKED_EXAMPLE';
+    return {
+      state: this.state,
+      readyForPredict: false,
+      feedback:
+        'Not quite yet — review the worked example again to build your baseline.',
+    };
   }
 
   public startPlan(): AlvarState {

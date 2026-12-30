@@ -151,3 +151,25 @@ export {
   CourseRegistryService,
   RegistryError,
 } from './registry/course-registry.js';
+
+export {
+  gradeConceptualRubric,
+  gradeLearnerTurnDeterministically,
+  verifyCodeAnswer,
+  verifyCodeAnswerAsync,
+  verifyMathExpression,
+  type AsyncRunCodeHook,
+  type CodeLanguageHint,
+  type CodeRunExecutionResult,
+  type CodeTestAssertion,
+  type CodeVerificationResult,
+  type ConceptualRubricResult,
+  type DeterministicVerdict,
+  type GradeLearnerTurnInput,
+  type GradingStrategy,
+  type MathVerificationResult,
+  type NeuroSymbolicGradeResult,
+  type RunCodeHook,
+  type VerifyCodeAsyncInput,
+  type VerifyCodeInput,
+} from './grading/neuro-symbolic-grader.js';

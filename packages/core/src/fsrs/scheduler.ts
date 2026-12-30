@@ -66,16 +66,59 @@ export function computeExamHorizonPriority(
   return Number(score.toFixed(4));
 }
 
+export interface ReviewLoadWarning {
+  level: 'elevated' | 'high';
+  threshold: 50 | 100;
+  dailyCount: number;
+  message: string;
+}
+
+/**
+ * Soft, purely informational memory-retention warning based on daily review
+ * volume. Never blocks the user and never frames load as burnout.
+ */
+export function evaluateDailyReviewLoadWarning(
+  dailyReviewCount: number,
+): ReviewLoadWarning | null {
+  if (dailyReviewCount <= 50) {
+    return null;
+  }
+  if (dailyReviewCount <= 100) {
+    return {
+      level: 'elevated',
+      threshold: 50,
+      dailyCount: dailyReviewCount,
+      message:
+        'High daily review volume (>50/day): retroactive interference and context overlap can reduce per-item memory retention.',
+    };
+  }
+  return {
+    level: 'high',
+    threshold: 100,
+    dailyCount: dailyReviewCount,
+    message:
+      'Very high daily review volume (>100/day): heavy within-day interference can measurably degrade retention per item compared to spreading reviews across days.',
+  };
+}
+
 export interface GetDueQueueOptions {
   courseId?: string;
   limit?: number;
   now?: Date;
+  dailyTarget?: number;
+  reviewedToday?: number;
 }
 
 export function getDueReviewQueue(
   db: Database.Database,
   options: GetDueQueueOptions = {},
-): { cards: DueReviewCard[]; totalDue: number } {
+): {
+  cards: DueReviewCard[];
+  totalDue: number;
+  reviewedToday: number;
+  dailyTarget: number;
+  reviewLoadWarning: ReviewLoadWarning | null;
+} {
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const nowMs = now.getTime();
@@ -266,10 +309,78 @@ export function getDueReviewQueue(
 
   scoredCards.sort((a, b) => b.priorityScore - a.priorityScore);
 
+  const todayUtc = nowIso.slice(0, 10);
+  let reviewedToday = options.reviewedToday;
+  if (reviewedToday === undefined) {
+    const countRow = db
+      .prepare(
+        `SELECT COUNT(*) AS count
+         FROM review_logs
+         WHERE substr(reviewed_at, 1, 10) = ?`,
+      )
+      .get(todayUtc) as { count: number };
+    reviewedToday = countRow.count;
+  }
+
+  let dailyTarget = options.dailyTarget;
+  if (dailyTarget === undefined) {
+    if (options.courseId) {
+      const courseRow = db
+        .prepare('SELECT daily_review_target FROM courses WHERE id = ?')
+        .get(options.courseId) as { daily_review_target: number } | undefined;
+      dailyTarget = courseRow?.daily_review_target ?? 30;
+    } else {
+      const courseIds = new Set(
+        rows
+          .map((r) => r.course_id)
+          .filter((id): id is string => id !== null && id !== undefined),
+      );
+      if (courseIds.size === 1) {
+        const [onlyCourseId] = [...courseIds];
+        const courseRow = db
+          .prepare('SELECT daily_review_target FROM courses WHERE id = ?')
+          .get(onlyCourseId) as { daily_review_target: number } | undefined;
+        dailyTarget = courseRow?.daily_review_target ?? 30;
+      } else {
+        dailyTarget = 30;
+      }
+    }
+  }
+
+  const cards = scoredCards.slice(0, limit);
+  const effectiveDailyCount = Math.max(
+    reviewedToday,
+    Math.min(totalDue + reviewedToday, dailyTarget),
+  );
+  const reviewLoadWarning = evaluateDailyReviewLoadWarning(effectiveDailyCount);
+
   return {
-    cards: scoredCards.slice(0, limit),
+    cards,
     totalDue,
+    reviewedToday,
+    dailyTarget,
+    reviewLoadWarning,
   };
+}
+
+export async function setCourseDailyReviewTarget(
+  writerQueue: SingleWriterQueue,
+  courseId: string,
+  target: number,
+): Promise<{ courseId: string; dailyTarget: number }> {
+  if (!Number.isInteger(target) || target < 1) {
+    throw new Error('INVALID_DAILY_REVIEW_TARGET: target must be an integer >= 1');
+  }
+
+  return writerQueue.writeTransaction((db) => {
+    const result = db
+      .prepare('UPDATE courses SET daily_review_target = ?, updated_at = ? WHERE id = ?')
+      .run(target, new Date().toISOString(), courseId);
+    if (result.changes === 0) {
+      throw new Error(`COURSE_NOT_FOUND: ${courseId}`);
+    }
+    return { courseId, dailyTarget: target };
+  });
 }
 
 export interface SubmitFsrsReviewInput {
@@ -293,6 +404,8 @@ export interface SubmitFsrsReviewResult {
   scheduledDays: number;
   sleepGateHeld: boolean;
   knowledgeCollapseProtected: boolean;
+  consolidatedSessions: number;
+  isConsolidated: boolean;
 }
 
 export async function submitFsrsReview(
@@ -331,7 +444,9 @@ export async function submitFsrsReview(
 
     const conceptRow = db
       .prepare(
-        `SELECT id, mastery_level, independent_checks, last_tested_at
+        `SELECT id, mastery_level, independent_checks, last_tested_at,
+                confidence_bias, calibration_samples,
+                consolidated_sessions, last_consolidated_date, is_consolidated
          FROM concepts
          WHERE id = ?`,
       )
@@ -340,6 +455,11 @@ export async function submitFsrsReview(
       mastery_level: number;
       independent_checks: number;
       last_tested_at: string | null;
+      confidence_bias: number;
+      calibration_samples: number;
+      consolidated_sessions: number;
+      last_consolidated_date: string | null;
+      is_consolidated: number;
     };
 
     const tsCard: Card = {
@@ -387,6 +507,38 @@ export async function submitFsrsReview(
       } else {
         newMastery = Math.min(5, conceptRow.mastery_level + 1);
       }
+    }
+
+    // Task #4: Successive-relearning 3-session consolidation criterion.
+    let newConsolidatedSessions = conceptRow.consolidated_sessions;
+    let newLastConsolidatedDate = conceptRow.last_consolidated_date;
+    let newIsConsolidated = conceptRow.is_consolidated;
+
+    if (input.wasCorrect && input.rating >= Rating.Good) {
+      const spacedFromLast =
+        conceptRow.last_consolidated_date === null ||
+        now.getTime() - Date.parse(conceptRow.last_consolidated_date) >= 12 * 3_600_000;
+      if (spacedFromLast) {
+        newConsolidatedSessions += 1;
+        newLastConsolidatedDate = nowIso;
+        newIsConsolidated = newConsolidatedSessions >= 3 ? 1 : 0;
+      }
+    } else if (input.rating === Rating.Again) {
+      if (newIsConsolidated === 1) {
+        newIsConsolidated = 0;
+        newConsolidatedSessions = Math.max(1, newConsolidatedSessions - 1);
+      }
+    }
+
+    // Task #6: Live running-mean confidence-bias calibration.
+    let newConfidenceBias = conceptRow.confidence_bias;
+    let newCalibrationSamples = conceptRow.calibration_samples;
+    if (input.statedConfidence !== undefined && !Number.isNaN(input.statedConfidence)) {
+      const error = input.statedConfidence - (input.wasCorrect ? 1 : 0);
+      const newSamples = conceptRow.calibration_samples + 1;
+      newConfidenceBias =
+        (conceptRow.confidence_bias * conceptRow.calibration_samples + error) / newSamples;
+      newCalibrationSamples = newSamples;
     }
 
     const newDueAt = updatedCard.due.toISOString();
@@ -437,13 +589,23 @@ export async function submitFsrsReview(
        SET mastery_level = ?,
            independent_checks = independent_checks + ?,
            last_tested_at = ?,
-           updated_at = ?
+           updated_at = ?,
+           consolidated_sessions = ?,
+           last_consolidated_date = ?,
+           is_consolidated = ?,
+           confidence_bias = ?,
+           calibration_samples = ?
        WHERE id = ?`,
     ).run(
       newMastery,
       input.wasCorrect ? 1 : 0,
       nowIso,
       nowIso,
+      newConsolidatedSessions,
+      newLastConsolidatedDate,
+      newIsConsolidated,
+      newConfidenceBias,
+      newCalibrationSamples,
       conceptRow.id,
     );
 
@@ -456,6 +618,182 @@ export async function submitFsrsReview(
       scheduledDays: updatedCard.scheduled_days,
       sleepGateHeld,
       knowledgeCollapseProtected,
+      consolidatedSessions: newConsolidatedSessions,
+      isConsolidated: newIsConsolidated === 1,
+    };
+  });
+}
+
+export interface CalibrationSummary {
+  totalSamples: number;
+  meanPredictedPct: number;
+  meanActualPct: number;
+  biasPct: number;
+  interpretation: 'overconfident' | 'underconfident' | 'calibrated' | 'insufficient_data';
+  topMiscalibratedConcepts: Array<{
+    conceptId: string;
+    title: string;
+    biasPct: number;
+    samples: number;
+  }>;
+}
+
+export function getCalibrationSummary(
+  db: Database.Database,
+  courseId?: string,
+): CalibrationSummary {
+  const logRows = courseId
+    ? (db
+        .prepare(
+          `SELECT rl.stated_confidence AS stated_confidence, rl.was_correct AS was_correct
+           FROM review_logs rl
+           JOIN fsrs_cards f ON f.id = rl.card_id
+           WHERE rl.stated_confidence IS NOT NULL AND f.course_id = ?`,
+        )
+        .all(courseId) as Array<{ stated_confidence: number; was_correct: number }>)
+    : (db
+        .prepare(
+          `SELECT stated_confidence, was_correct
+           FROM review_logs
+           WHERE stated_confidence IS NOT NULL`,
+        )
+        .all() as Array<{ stated_confidence: number; was_correct: number }>);
+
+  const totalSamples = logRows.length;
+  let meanPredictedPct = 0;
+  let meanActualPct = 0;
+  if (totalSamples > 0) {
+    const sumPredicted = logRows.reduce((acc, row) => acc + row.stated_confidence, 0);
+    const sumActual = logRows.reduce((acc, row) => acc + row.was_correct, 0);
+    meanPredictedPct = (sumPredicted / totalSamples) * 100;
+    meanActualPct = (sumActual / totalSamples) * 100;
+  }
+  const biasPct = meanPredictedPct - meanActualPct;
+
+  let interpretation: CalibrationSummary['interpretation'];
+  if (totalSamples === 0) {
+    interpretation = 'insufficient_data';
+  } else if (biasPct > 10) {
+    interpretation = 'overconfident';
+  } else if (biasPct < -10) {
+    interpretation = 'underconfident';
+  } else {
+    interpretation = 'calibrated';
+  }
+
+  const conceptRows = courseId
+    ? (db
+        .prepare(
+          `SELECT c.id AS concept_id, c.title AS title,
+                  c.confidence_bias AS confidence_bias,
+                  c.calibration_samples AS calibration_samples
+           FROM concepts c
+           WHERE c.calibration_samples > 0
+             AND (
+               EXISTS (
+                 SELECT 1 FROM course_concept_map ccm
+                 WHERE ccm.concept_id = c.id AND ccm.course_id = ?
+               )
+               OR EXISTS (
+                 SELECT 1 FROM fsrs_cards f
+                 WHERE f.concept_id = c.id AND f.course_id = ?
+               )
+             )
+           ORDER BY ABS(c.confidence_bias) DESC, c.calibration_samples DESC`,
+        )
+        .all(courseId, courseId) as Array<{
+        concept_id: string;
+        title: string;
+        confidence_bias: number;
+        calibration_samples: number;
+      }>)
+    : (db
+        .prepare(
+          `SELECT id AS concept_id, title,
+                  confidence_bias, calibration_samples
+           FROM concepts
+           WHERE calibration_samples > 0
+           ORDER BY ABS(confidence_bias) DESC, calibration_samples DESC`,
+        )
+        .all() as Array<{
+        concept_id: string;
+        title: string;
+        confidence_bias: number;
+        calibration_samples: number;
+      }>);
+
+  const topMiscalibratedConcepts = conceptRows.map((row) => ({
+    conceptId: row.concept_id,
+    title: row.title,
+    biasPct: row.confidence_bias * 100,
+    samples: row.calibration_samples,
+  }));
+
+  return {
+    totalSamples,
+    meanPredictedPct,
+    meanActualPct,
+    biasPct,
+    interpretation,
+    topMiscalibratedConcepts,
+  };
+}
+
+export interface RecordDelayedJolInput {
+  cardId: string;
+  predictedRecall: number;
+  now?: Date;
+}
+
+export interface RecordDelayedJolResult {
+  cardId: string;
+  delayedJolScore: number;
+  recordedAt: string;
+}
+
+export async function recordDelayedJol(
+  writerQueue: SingleWriterQueue,
+  input: RecordDelayedJolInput,
+): Promise<RecordDelayedJolResult> {
+  if (
+    !Number.isFinite(input.predictedRecall) ||
+    input.predictedRecall < 0 ||
+    input.predictedRecall > 1
+  ) {
+    throw new Error('INVALID_DELAYED_JOL_SCORE: predictedRecall must be between 0 and 1');
+  }
+
+  return writerQueue.writeTransaction((db) => {
+    const row = db
+      .prepare(
+        `SELECT f.id AS id, q.kind AS question_kind
+         FROM fsrs_cards f
+         LEFT JOIN question_bank q ON q.id = f.question_id
+         WHERE f.id = ?`,
+      )
+      .get(input.cardId) as { id: string; question_kind: string | null } | undefined;
+
+    if (!row) {
+      throw new Error(`FSRS_CARD_NOT_FOUND: ${input.cardId}`);
+    }
+
+    if (row.question_kind === 'problem_solving') {
+      throw new Error(
+        'DELAYED_JOL_FACTUAL_ONLY: delayed cue-only JOLs are restricted to factual cards',
+      );
+    }
+
+    const recordedAt = (input.now ?? new Date()).toISOString();
+    db.prepare(
+      `UPDATE fsrs_cards
+       SET delayed_jol_score = ?, delayed_jol_at = ?
+       WHERE id = ?`,
+    ).run(input.predictedRecall, recordedAt, row.id);
+
+    return {
+      cardId: row.id,
+      delayedJolScore: input.predictedRecall,
+      recordedAt,
     };
   });
 }

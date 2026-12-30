@@ -30,6 +30,12 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
   const [totalDue, setTotalDue] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [reviewedCount, setReviewedCount] = useState(0);
+  const [dailyTarget, setDailyTarget] = useState(20);
+  const [customTargetMode, setCustomTargetMode] = useState(false);
+  const [calibrationHistory, setCalibrationHistory] = useState<
+    Array<{ predictedPct: number; wasCorrect: boolean }>
+  >([]);
+  const [delayedJolPct, setDelayedJolPct] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +57,7 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
     try {
       const res = await coreClient.call('fsrs.getDueQueue', {
         courseId,
-        limit: 25,
+        limit: dailyTarget,
       });
       setCards(res.cards);
       setTotalDue(res.totalDue);
@@ -61,7 +67,7 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [coreClient, courseId]);
+  }, [coreClient, courseId, dailyTarget]);
 
   useEffect(() => {
     void loadQueue();
@@ -88,6 +94,7 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
     setRevealed(false);
     setThinkingText('');
     setConfidencePct(50);
+    setDelayedJolPct(null);
     setSelectedOption(null);
     setIdkClicked(false);
     setManualCorrect(null);
@@ -117,6 +124,11 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
       });
       setLastResult(result);
       setReviewedCount((prev) => prev + 1);
+      const calibrationPrediction = delayedJolPct ?? confidencePct;
+      setCalibrationHistory((prev) => [
+        ...prev,
+        { predictedPct: calibrationPrediction, wasCorrect: derivedCorrect },
+      ]);
       resetCardState();
 
       if (currentIndex + 1 < cards.length) {
@@ -131,13 +143,27 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
     }
   };
 
-  if (loading) {
-    return (
-      <div className="max-w-2xl mx-auto apple-card rounded-2xl p-10 text-center text-sm text-[#6E6E73]">
-        Loading due FSRS review queue...
-      </div>
+  const effectiveDailyLoad = Math.max(dailyTarget, reviewedCount);
+  const consolidationCount = Math.max(0, Math.min(3, currentCard?.reps ?? 0));
+  const calibrationSummary = (() => {
+    if (calibrationHistory.length < 2) return null;
+    const predicted = Math.round(
+      calibrationHistory.reduce((sum, item) => sum + item.predictedPct, 0) /
+        calibrationHistory.length,
     );
-  }
+    const actual = Math.round(
+      (calibrationHistory.reduce((sum, item) => sum + (item.wasCorrect ? 100 : 0), 0) /
+        calibrationHistory.length),
+    );
+    const diff = predicted - actual;
+    const bias =
+      diff > 0
+        ? `+${diff}% overconfident`
+        : diff < 0
+          ? `${Math.abs(diff)}% underconfident`
+          : '0% bias';
+    return { predicted, actual, bias };
+  })();
 
   if (error) {
     return (
@@ -186,6 +212,90 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
         </div>
       </div>
 
+      {/* Task #3: User-Selectable Daily Review Target */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Daily review target">
+          <span className="text-[11px] font-medium text-[#6E6E73]">Daily target</span>
+          {[20, 50, 100].map((target) => (
+            <button
+              key={target}
+              type="button"
+              aria-pressed={dailyTarget === target}
+              onClick={() => {
+                setDailyTarget(target);
+                setCustomTargetMode(false);
+              }}
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                dailyTarget === target
+                  ? 'border-[#0071E3]/30 bg-[#0071E3]/10 text-[#0071E3]'
+                  : 'border-black/[0.1] bg-white text-[#424245] hover:bg-black/[0.03]'
+              }`}
+            >
+              {target}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setCustomTargetMode(true)}
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+              customTargetMode && ![20, 50, 100].includes(dailyTarget)
+                ? 'border-[#0071E3]/30 bg-[#0071E3]/10 text-[#0071E3]'
+                : 'border-black/[0.1] bg-white text-[#424245] hover:bg-black/[0.03]'
+            }`}
+          >
+            Custom
+          </button>
+          <input
+            type="number"
+            min={1}
+            max={1000}
+            aria-label="Custom daily review target"
+            value={dailyTarget}
+            onChange={(e) => {
+              const parsed = Number(e.target.value);
+              if (Number.isFinite(parsed) && parsed >= 1) {
+                setDailyTarget(Math.min(1000, Math.floor(parsed)));
+                setCustomTargetMode(true);
+              }
+            }}
+            className="w-16 rounded-lg border border-black/[0.1] bg-white px-2 py-1 text-[11px] text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+          />
+        </div>
+
+        {calibrationSummary && (
+          <span
+            data-testid="calibration-tally"
+            className="inline-flex items-center rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] font-medium text-[#424245]"
+          >
+            Predicted {calibrationSummary.predicted}% · Actual {calibrationSummary.actual}% ·{' '}
+            {calibrationSummary.bias}
+          </span>
+        )}
+      </div>
+
+      {/* Tasks #3/#4: Soft Retention Warnings (never hard-block) */}
+      {effectiveDailyLoad > 50 && (
+        <div
+          data-testid="retention-warning-50"
+          className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-950"
+        >
+          <span className="font-semibold">50+ reviews/day:</span> Heavy within-day review
+          volume increases retroactive interference and can lower retention per item compared to
+          spreading reviews across days. You can still review as much as you like.
+        </div>
+      )}
+      {effectiveDailyLoad > 100 && (
+        <div
+          data-testid="retention-warning-100"
+          className="rounded-xl border border-orange-300 bg-orange-50 px-4 py-2.5 text-xs text-orange-950"
+        >
+          <span className="font-semibold">100+ reviews/day:</span> Very heavy within-day volume
+          increases retroactive interference and can lower retention per item compared to
+          spreading reviews across days. Consider spreading reviews across days — nothing is
+          blocked.
+        </div>
+      )}
+
       {/* Last Review Scheduling Feedback */}
       {lastResult && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
@@ -210,8 +320,12 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
         </div>
       )}
 
-      {/* Queue Complete State */}
-      {!currentCard ? (
+      {/* Queue Loading / Complete / Card State */}
+      {loading ? (
+        <div className="apple-card rounded-2xl p-10 text-center text-sm text-[#6E6E73]">
+          Loading due FSRS review queue...
+        </div>
+      ) : !currentCard ? (
         <div className="apple-card rounded-2xl p-10 text-center space-y-4">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50">
             <CheckCircle2 className="h-6 w-6 text-emerald-600" />
@@ -235,9 +349,32 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
         <div className="apple-card rounded-2xl p-6 sm:p-7 space-y-5">
           {/* Card Header Metadata */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3.5">
-            <span className="text-xs font-semibold text-[#0071E3]">
-              {currentCard.conceptTitle}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-[#0071E3]">
+                {currentCard.conceptTitle}
+              </span>
+              <span
+                data-testid="consolidation-indicator"
+                aria-label={`Consolidation ${consolidationCount} of 3`}
+                className="inline-flex items-center gap-1 rounded-full bg-black/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#6E6E73]"
+              >
+                <span className="flex items-center gap-0.5" aria-hidden="true">
+                  {[0, 1, 2].map((dot) => (
+                    <span
+                      key={dot}
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        dot < consolidationCount ? 'bg-[#0071E3]' : 'bg-black/[0.12]'
+                      }`}
+                    />
+                  ))}
+                </span>
+                <span>
+                  {consolidationCount >= 3
+                    ? '3/3 Consolidated'
+                    : `${consolidationCount}/3`}
+                </span>
+              </span>
+            </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-black/[0.045] px-2.5 py-0.5 text-[11px] font-medium text-[#424245]">
               <ShieldCheck className="h-3 w-3 text-emerald-600" />
               <span>
@@ -260,6 +397,7 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
             </label>
             <textarea
               value={thinkingText}
+              dir="auto"
               onChange={(e) => setThinkingText(e.target.value)}
               placeholder="Write your reasoning or answer from memory..."
               rows={3}
@@ -280,6 +418,37 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
                 className="flex-1 max-w-xs accent-[#0071E3]"
               />
             </div>
+
+            {/* Task #6: Delayed Cue-Only JOL for factual cards before reveal */}
+            {currentCard.questionKind !== 'problem_solving' && !isAnswerShown && (
+              <div className="space-y-1.5 border-t border-black/[0.06] pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="delayed-jol-slider"
+                    className="text-xs font-medium text-[#6E6E73]"
+                  >
+                    <span className="block">Delayed Recall Check (JOL)</span>
+                    <span className="block text-[11px] text-[#6E6E73]">
+                      How likely are you to recall this in 1 week?
+                    </span>
+                  </label>
+                  <span className="text-xs font-semibold text-[#1D1D1F]">
+                    {delayedJolPct ?? confidencePct}%
+                  </span>
+                </div>
+                <input
+                  id="delayed-jol-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={delayedJolPct ?? confidencePct}
+                  aria-label="Delayed Recall Check (JOL)"
+                  onChange={(e) => setDelayedJolPct(Number(e.target.value))}
+                  className="w-full accent-[#0071E3]"
+                />
+              </div>
+            )}
           </div>
 
           {/* Cover-Up Gate Buttons */}

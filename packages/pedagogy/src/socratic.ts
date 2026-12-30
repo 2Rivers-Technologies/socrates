@@ -50,6 +50,78 @@ export const StrictSocraticTurnSchema = z.object({
 
 export type StrictSocraticTurn = z.infer<typeof StrictSocraticTurnSchema>;
 
+export interface SocraticNoviceGateInput {
+  masteryLevel: MasteryLevel;
+  recentAccuracy?: number | null;
+}
+
+export interface SocraticNoviceGateResult {
+  gated: boolean;
+  reason: 'novice_baseline_recommended' | 'ready';
+  warningTitle: string;
+  warningMessage: string;
+  primaryActionLabel: string;
+  secondaryActionLabel: string;
+  allowContinueAnyway: true;
+}
+
+/**
+ * Warns novices before entering Strict Socratic mode, where the learner is
+ * expected to already have a baseline on the fundamentals.
+ */
+export function evaluateSocraticNoviceGate(
+  input: SocraticNoviceGateInput,
+): SocraticNoviceGateResult {
+  const { masteryLevel, recentAccuracy } = input;
+  const lowMastery = masteryLevel < 2;
+  const lowRecentAccuracy =
+    recentAccuracy !== undefined &&
+    recentAccuracy !== null &&
+    recentAccuracy < 0.7;
+  const gated = lowMastery || lowRecentAccuracy;
+
+  const primaryActionLabel = 'Continue Either Way';
+  const secondaryActionLabel = 'Learn the Basics / Back';
+
+  if (!gated) {
+    return {
+      gated: false,
+      reason: 'ready',
+      warningTitle: 'Ready for Strict Socratic',
+      warningMessage:
+        'You have a solid baseline on the fundamentals, so Strict Socratic questioning can deepen your understanding.',
+      primaryActionLabel,
+      secondaryActionLabel,
+      allowContinueAnyway: true,
+    };
+  }
+
+  const messageParts = [
+    'Strict Socratic works best after you have a baseline on the fundamentals.',
+  ];
+  if (lowMastery) {
+    messageParts.push('Your mastery on this concept is still below level 2.');
+  }
+  if (lowRecentAccuracy) {
+    messageParts.push(
+      `Your recent accuracy is ${Math.round((recentAccuracy as number) * 100)}%, below the 70% baseline threshold.`,
+    );
+  }
+  messageParts.push(
+    `You can choose "${primaryActionLabel}" if you are an experienced learner jumping in, or "${secondaryActionLabel}" to build your baseline first.`,
+  );
+
+  return {
+    gated: true,
+    reason: 'novice_baseline_recommended',
+    warningTitle: 'Build a baseline first?',
+    warningMessage: messageParts.join(' '),
+    primaryActionLabel,
+    secondaryActionLabel,
+    allowContinueAnyway: true,
+  };
+}
+
 export interface SocraticSyntheticAgainEvent {
   type: 'socratic_synthetic_again';
   cardId: string;

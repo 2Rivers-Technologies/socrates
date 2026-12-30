@@ -73,6 +73,10 @@ import {
   getDueReviewQueue,
   submitFsrsReview,
 } from '../fsrs/scheduler.js';
+import {
+  gradeLearnerTurnDeterministically,
+  type NeuroSymbolicGradeResult,
+} from '../grading/neuro-symbolic-grader.js';
 import { importAnkiDeck } from '../importers/anki-importer.js';
 import { importMirJsonl } from '../importers/mir-jsonl-importer.js';
 import { calibratePdfEdition } from '../importers/pdf-calibrator.js';
@@ -154,28 +158,18 @@ function tokenizeContentWords(text: string): Set<string> {
   return new Set(words);
 }
 
-function evaluateOfflineResponse(
-  learnerInput: string,
-  referenceText: string,
-  conceptTitle: string,
-): { isCorrect: boolean; matchRatio: number } {
-  const refWords = new Set([
-    ...tokenizeContentWords(referenceText),
-    ...tokenizeContentWords(conceptTitle),
-  ]);
-  const learnerWords = tokenizeContentWords(learnerInput);
-  if (refWords.size === 0 || learnerWords.size === 0) {
-    return { isCorrect: false, matchRatio: 0 };
+function formatOfflineDiagnosticNote(precheck: NeuroSymbolicGradeResult | null): string {
+  if (!precheck) return '';
+  if (precheck.polarityInversion) {
+    return `\n\n**Polarity reversal detected:** ${precheck.diagnosticSummary}`;
   }
-  let matched = 0;
-  for (const w of learnerWords) {
-    if (refWords.has(w)) {
-      matched += 1;
-    }
+  if (precheck.strategy === 'math_symbolic' || precheck.strategy === 'code') {
+    return `\n\n*Deterministic check (${precheck.strategy}):* ${precheck.diagnosticSummary}`;
   }
-  const matchRatio = matched / Math.min(refWords.size, Math.max(3, learnerWords.size));
-  const isCorrect = matched >= 2 || matchRatio >= 0.4;
-  return { isCorrect, matchRatio };
+  if (precheck.missingElements.length > 0 && precheck.verdict !== 'pass') {
+    return `\n\n*Missing key elements:* ${precheck.missingElements.slice(0, 3).join('; ')}`;
+  }
+  return '';
 }
 
 function ensureSingleSharpQuestion(candidate: string, fallbackConceptTitle: string): string {
@@ -1119,52 +1113,79 @@ export class CoreRpcRouter {
     let verdict: StudyTurnResponse['verdict'] = 'miss';
     let aiFeedback: string | null = null;
     let aiNextQuestion: string | null = null;
+    let precheck: NeuroSymbolicGradeResult | null = null;
 
     if (isIdk) {
       isCorrect = false;
       verdict = 'miss';
-    } else if (!settings.offlineMode && this.#deps.secretsStore.getStatus().hasAnyKey) {
-      const graded = await this.#providerRouter.completeStructured({
-        slot: 'tutor_reasoning',
-        primaryModel: {
-          providerId: tutorSlot.providerId,
-          modelId: tutorSlot.modelId,
-          displayName: tutorSlot.displayName,
-          burnTier: tutorSlot.burnTier,
-        },
-        systemPrompt: tutorSlot.customSystemPrompt ?? tutorSlot.defaultSystemPrompt,
-        schema: StructuredStudyGradeSchema,
-        messages: [
-          {
-            role: 'user',
-            content: `Concept: ${session.conceptTitle}\nGround truth: ${session.propositionStatement}\nLearner answer: ${input.learnerInput}\nGrade as JSON {verdict, feedbackMd, nextQuestion}.`,
-          },
-        ],
-      });
-      tierUsed = graded.tierUsed;
-      if (graded.data && !graded.offlineFallback) {
-        verdict = graded.data.verdict;
-        isCorrect = graded.data.verdict === 'pass';
-        aiFeedback = graded.data.feedbackMd;
-        aiNextQuestion = graded.data.nextQuestion;
-      } else {
-        const offlineEval = evaluateOfflineResponse(
-          input.learnerInput,
-          session.propositionStatement,
-          session.conceptTitle,
-        );
-        isCorrect = offlineEval.isCorrect;
-        verdict = isCorrect ? 'pass' : 'miss';
-      }
     } else {
-      const offlineEval = evaluateOfflineResponse(
-        input.learnerInput,
-        session.propositionStatement,
-        session.conceptTitle,
-      );
-      isCorrect = offlineEval.isCorrect;
-      verdict = isCorrect ? 'pass' : 'miss';
+      // Always run deterministic Neuro-Symbolic Grader FIRST before any LLM call
+      precheck = gradeLearnerTurnDeterministically({
+        learnerInput: input.learnerInput,
+        referenceText: session.propositionStatement,
+        conceptTitle: session.conceptTitle,
+      });
+
+      if (!settings.offlineMode && this.#deps.secretsStore.getStatus().hasAnyKey) {
+        const deterministicGuidance = precheck.verifiedDeterministically
+          ? [
+              '',
+              'DETERMINISTIC VERIFIER RESULT (BINDING GROUND TRUTH — DO NOT OVERRIDE):',
+              `- Strategy: ${precheck.strategy}`,
+              `- Verdict: ${precheck.verdict} (confidence: ${precheck.confidence.toFixed(2)})`,
+              `- Polarity inversion: ${precheck.polarityInversion ? 'YES' : 'no'}`,
+              `- Diagnostic: ${precheck.diagnosticSummary}`,
+              ...(precheck.missingElements.length > 0
+                ? [`- Missing elements: ${precheck.missingElements.join('; ')}`]
+                : []),
+              'Provide concise pedagogical coaching/explanation aligned with this deterministic verdict without contradicting it.',
+            ].join('\n')
+          : [
+              '',
+              'STRUCTURED RUBRIC PRECHECK (ADVISORY):',
+              `- Strategy: ${precheck.strategy}`,
+              `- Matched elements: ${precheck.matchedElements.join('; ') || 'none'}`,
+              `- Missing elements: ${precheck.missingElements.join('; ') || 'none'}`,
+            ].join('\n');
+
+        const graded = await this.#providerRouter.completeStructured({
+          slot: 'tutor_reasoning',
+          primaryModel: {
+            providerId: tutorSlot.providerId,
+            modelId: tutorSlot.modelId,
+            displayName: tutorSlot.displayName,
+            burnTier: tutorSlot.burnTier,
+          },
+          systemPrompt: tutorSlot.customSystemPrompt ?? tutorSlot.defaultSystemPrompt,
+          schema: StructuredStudyGradeSchema,
+          messages: [
+            {
+              role: 'user',
+              content: `Concept: ${session.conceptTitle}\nGround truth: ${session.propositionStatement}\nLearner answer: ${input.learnerInput}${deterministicGuidance}\nGrade as JSON {verdict, feedbackMd, nextQuestion}.`,
+            },
+          ],
+        });
+        tierUsed = graded.tierUsed;
+        if (graded.data && !graded.offlineFallback) {
+          // Enforce binding deterministic verdict when confidence >= 0.9
+          verdict =
+            precheck.verifiedDeterministically && precheck.confidence >= 0.9
+              ? precheck.verdict
+              : graded.data.verdict;
+          isCorrect = verdict === 'pass';
+          aiFeedback = graded.data.feedbackMd;
+          aiNextQuestion = graded.data.nextQuestion;
+        } else {
+          verdict = precheck.verdict;
+          isCorrect = precheck.verdict === 'pass';
+        }
+      } else {
+        verdict = precheck.verdict;
+        isCorrect = precheck.verdict === 'pass';
+      }
     }
+
+    const offlineDiagnosticNote = formatOfflineDiagnosticNote(precheck);
 
     if (session.mode === 'alvar_learn' && session.alvar) {
       const outcome = session.alvar.submitPrediction({
@@ -1181,11 +1202,11 @@ export class CoreRpcRouter {
         } else if (outcome.highConfidenceMisconception) {
           feedbackMd = `**High-confidence misconception detected** (confidence ${(
             (input.statedConfidence ?? 0.5) * 100
-          ).toFixed(0)}%). Let us repair this directly from the verified source:\n\n> ${session.propositionStatement}`;
+          ).toFixed(0)}%). Let us repair this directly from the verified source:${offlineDiagnosticNote}\n\n> ${session.propositionStatement}`;
         } else if (isCorrect) {
-          feedbackMd = `Solid reasoning on **${session.conceptTitle}**: ${session.propositionStatement}`;
+          feedbackMd = `Solid reasoning on **${session.conceptTitle}**: ${session.propositionStatement}${offlineDiagnosticNote}`;
         } else {
-          feedbackMd = `Not quite — compare your prediction with the verified source:\n\n> ${session.propositionStatement}`;
+          feedbackMd = `Not quite — compare your prediction with the verified source:${offlineDiagnosticNote}\n\n> ${session.propositionStatement}`;
         }
       }
 
@@ -1256,10 +1277,10 @@ export class CoreRpcRouter {
       const feedbackMd =
         aiFeedback ??
         (isCorrect
-          ? `Accurate recall on **${session.conceptTitle}**.`
+          ? `Accurate recall on **${session.conceptTitle}**.${offlineDiagnosticNote}`
           : outcome.explanationAllowed
-            ? `Two consecutive misses — switching approach (Einstellung Escape). Grounded reference:\n\n> ${session.propositionStatement}`
-            : `Not quite. Re-examine the core relationship in **${session.conceptTitle}**.`);
+            ? `Two consecutive misses — switching approach (Einstellung Escape).${offlineDiagnosticNote}\n\nGrounded reference:\n\n> ${session.propositionStatement}`
+            : `Not quite. Re-examine the core relationship in **${session.conceptTitle}**.${offlineDiagnosticNote}`);
 
       return {
         sessionId: session.sessionId,
@@ -1289,8 +1310,8 @@ export class CoreRpcRouter {
       feedbackMd:
         aiFeedback ??
         (isCorrect
-          ? `Confirmed: ${session.propositionStatement}`
-          : `Reference for **${session.conceptTitle}**: ${session.propositionStatement}`),
+          ? `Confirmed: ${session.propositionStatement}${offlineDiagnosticNote}`
+          : `Reference for **${session.conceptTitle}**: ${session.propositionStatement}${offlineDiagnosticNote}`),
       nextQuestion: aiNextQuestion ?? `How does **${session.conceptTitle}** apply to a real case?`,
       hintGiven: false,
       highConfidenceMisconception: false,

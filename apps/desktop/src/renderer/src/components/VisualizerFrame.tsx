@@ -118,6 +118,9 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   const [renderMode, setRenderMode] = useState<'studio' | 'xray' | 'wireframe'>('studio');
   const [backdrop, setBackdrop] = useState<'dark' | 'light'>('dark');
 
+  // Inline 2D diagram zoom (layered-svg / step-diagram)
+  const [svgZoom, setSvgZoom] = useState(1);
+
   const stepCount = useMemo(
     () => parseStepCount(kind, payloadBase64),
     [kind, payloadBase64],
@@ -200,7 +203,14 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
 
   const effectiveLabelsVisible = forceLabelsHidden ? false : labelsVisible;
   const is3D = kind === 'three-cad';
+  const is2D = kind === 'layered-svg' || kind === 'step-diagram';
   const darkChrome = is3D && (expanded || backdrop === 'dark');
+
+  const clampZoom = (value: number): number =>
+    Math.min(4, Math.max(0.25, Math.round(value * 100) / 100));
+  const handleZoomOut = (): void => setSvgZoom((z) => clampZoom(z - 0.25));
+  const handleZoomIn = (): void => setSvgZoom((z) => clampZoom(z + 0.25));
+  const handleZoomReset = (): void => setSvgZoom(1);
 
   const handleToggleLabels = (): void => {
     if (forceLabelsHidden) return;
@@ -315,14 +325,125 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
                   ? 'bg-[#0A0E17] text-[#F5F7FA] ring-white/15'
                   : 'bg-white text-[#1D1D1F] ring-black/10'
               }`
-            : `rounded-2xl overflow-hidden my-5 transition-shadow ${
-                darkChrome
-                  ? 'bg-[#0A0E17] text-[#F5F7FA] border border-white/10 shadow-[0_14px_40px_rgba(0,0,0,0.22)]'
-                  : 'apple-card'
-              }`
+            : is2D
+              ? 'relative my-4 rounded-xl overflow-hidden border border-black/[0.08] bg-transparent'
+              : `rounded-2xl overflow-hidden my-5 transition-shadow ${
+                  darkChrome
+                    ? 'bg-[#0A0E17] text-[#F5F7FA] border border-white/10 shadow-[0_14px_40px_rgba(0,0,0,0.22)]'
+                    : 'apple-card'
+                }`
         }
       >
+        {/* Compact seamless inline bar for 2D diagrams */}
+        {is2D && !expanded && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-3 py-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {kind === 'layered-svg' ? (
+                <Layers className="h-3 w-3 text-[#0A84FF] shrink-0" />
+              ) : (
+                <ListOrdered className="h-3 w-3 text-[#0A84FF] shrink-0" />
+              )}
+              <span className="text-[11px] font-medium text-[#6E6E73] truncate">
+                {title}
+              </span>
+              {activePart && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#0071E3]/10 px-2 py-0.5 text-[10px] font-medium text-[#0071E3] truncate max-w-[180px]">
+                  <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">{activePart}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 flex-wrap">
+              {kind === 'step-diagram' && (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={stepIndex <= 0}
+                    onClick={() => handleStepChange(stepIndex - 1)}
+                    className="rounded-md border border-black/[0.08] bg-white px-2 py-0.5 text-[10px] font-medium text-[#1D1D1F] hover:bg-black/[0.03] disabled:opacity-40 cursor-pointer"
+                  >
+                    Prev
+                  </button>
+                  <span className="px-1 text-[10px] text-[#6E6E73] tabular-nums">
+                    {stepCount > 0 ? stepIndex + 1 : 0}/{stepCount}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={stepCount === 0 || stepIndex >= stepCount - 1}
+                    onClick={() => handleStepChange(stepIndex + 1)}
+                    className="rounded-md border border-black/[0.08] bg-white px-2 py-0.5 text-[10px] font-medium text-[#1D1D1F] hover:bg-black/[0.03] disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+
+              <span className="mr-1 hidden sm:inline text-[10px] text-[#86868B] whitespace-nowrap">
+                Scroll or +/- to zoom
+              </span>
+
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={handleZoomOut}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-black/[0.08] bg-white text-[12px] leading-none text-[#1D1D1F] hover:bg-black/[0.03] cursor-pointer"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                aria-label="Reset zoom"
+                onClick={handleZoomReset}
+                className="inline-flex h-6 min-w-[42px] items-center justify-center rounded-md border border-black/[0.08] bg-white px-1.5 text-[10px] tabular-nums text-[#424245] hover:bg-black/[0.03] cursor-pointer"
+              >
+                {Math.round(svgZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={handleZoomIn}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-black/[0.08] bg-white text-[12px] leading-none text-[#1D1D1F] hover:bg-black/[0.03] cursor-pointer"
+              >
+                +
+              </button>
+
+              <button
+                type="button"
+                disabled={forceLabelsHidden}
+                aria-pressed={!effectiveLabelsVisible}
+                onClick={handleToggleLabels}
+                className="inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-1 text-[10px] font-medium text-[#1D1D1F] hover:bg-black/[0.03] disabled:opacity-70 cursor-pointer"
+              >
+                {effectiveLabelsVisible ? (
+                  <EyeOff className="h-2.5 w-2.5" />
+                ) : (
+                  <Eye className="h-2.5 w-2.5" />
+                )}
+                <span>
+                  {forceLabelsHidden
+                    ? 'Labels Stripped (Defense)'
+                    : effectiveLabelsVisible
+                      ? 'Strip Labels (Self-Test)'
+                      : 'Restore Labels (Self-Test)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Expand fullscreen overlay"
+                onClick={() => setExpanded(true)}
+                className="inline-flex items-center gap-1 rounded-md bg-[#0A84FF] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#0071E3] cursor-pointer"
+              >
+                <Maximize2 className="h-2.5 w-2.5" />
+                <span>Fullscreen</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Top Studio Controls Bar */}
+        {!(is2D && !expanded) && (
         <div
           className={`flex flex-wrap items-center justify-between gap-2.5 border-b px-4 py-2.5 shrink-0 ${
             darkChrome
@@ -436,8 +557,41 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
               </div>
             )}
 
+            {/* Inline 2D zoom controls (expanded mode) */}
+            {is2D && expanded && (
+              <div className="inline-flex items-center gap-1">
+                <span className="mr-1 hidden sm:inline text-[10px] text-[#86868B] whitespace-nowrap">
+                  Scroll or +/- to zoom
+                </span>
+                <button
+                  type="button"
+                  aria-label="Zoom out"
+                  onClick={handleZoomOut}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.08] bg-white text-xs text-[#1D1D1F] hover:bg-black/[0.03] cursor-pointer"
+                >
+                  -
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset zoom"
+                  onClick={handleZoomReset}
+                  className="inline-flex h-7 min-w-[48px] items-center justify-center rounded-lg border border-black/[0.08] bg-white px-2 text-[11px] tabular-nums text-[#424245] hover:bg-black/[0.03] cursor-pointer"
+                >
+                  {Math.round(svgZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  aria-label="Zoom in"
+                  onClick={handleZoomIn}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.08] bg-white text-xs text-[#1D1D1F] hover:bg-black/[0.03] cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+            )}
+
             {/* Inline sliders when not expanded (expanded puts generous sliders in bottom studio dock) */}
-            {!expanded && (kind === 'layered-svg' || is3D) && (
+            {!expanded && is3D && (
               <label
                 className={`inline-flex items-center gap-1.5 text-[11px] ${
                   darkChrome ? 'text-slate-300' : 'text-[#6E6E73]'
@@ -679,6 +833,7 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* Main Viewport + Optional Expanded Parts Inspector Drawer */}
         <div
@@ -692,11 +847,23 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
             ref={iframeRef}
             title={title}
             sandbox="allow-scripts"
+            style={
+              is2D
+                ? {
+                    transform: `scale(${svgZoom})`,
+                    transformOrigin: 'center center',
+                  }
+                : undefined
+            }
             className={
               expanded
-                ? 'flex-1 w-full h-full border-0 block bg-transparent'
+                ? `flex-1 w-full h-full border-0 block ${
+                    is2D ? 'bg-transparent' : 'bg-transparent'
+                  }`
                 : `w-full border-0 block ${
-                    is3D ? 'h-[500px] bg-[#0A0E17]' : 'h-[340px] bg-white'
+                    is3D
+                      ? 'h-[500px] bg-[#0A0E17]'
+                      : 'h-[340px] bg-transparent'
                   }`
             }
           />
