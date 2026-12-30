@@ -47,7 +47,13 @@ export const CourseLessonViewSchema = z.object({
   visuals: z.array(
     z.object({
       id: z.string(),
-      kind: z.enum(['layered-svg', 'step-diagram', 'three-cad', 'code-lab']),
+      kind: z.enum([
+        'layered-svg',
+        'step-diagram',
+        'three-cad',
+        'code-lab',
+        'interactive-schema',
+      ]),
       title: z.string(),
       mimeType: z.string(),
       payloadBase64: z.string(),

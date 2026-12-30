@@ -142,6 +142,7 @@ export interface VisualizerPluginToHost {
     labelsVisible?: boolean;
     slicePosition?: number;
     animationPhase?: number;
+    animPhase?: number;
     renderMode?: 'studio' | 'xray' | 'wireframe';
     backdrop?: 'dark' | 'light';
     isolatedPartId?: string | null;
@@ -161,3 +162,4 @@ export interface VisualizerPluginToHost {
 export * from './ipc.js';
 export * from './m1.js';
 export * from './m2.js';
+export * from './wave2.js';

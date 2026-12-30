@@ -22,8 +22,8 @@ import {
 } from '../src/index.js';
 
 describe('@socrates/pedagogy — LHTL Cognitive Heuristics', () => {
-  it('enforces Sleep-Gated Mastery (blocks same-day 3->4, caps +1, allows >=12h post-sleep unprompted)', () => {
-    expect(SLEEP_GATE_HOURS).toBe(12);
+  it('removes the 12h sleep gate (#19) while keeping the same-session +1 cap and unprompted-recall gate', () => {
+    expect(SLEEP_GATE_HOURS).toBe(0);
 
     // Same-session jump 1 -> 4 is capped to 2
     const capped = evaluateMasteryProgression({
@@ -36,17 +36,27 @@ describe('@socrates/pedagogy — LHTL Cognitive Heuristics', () => {
     expect(capped.cappedSameSession).toBe(true);
     expect(capped.sleepGateHeld).toBe(false);
 
-    // Same-day 3 -> 4 is blocked by sleep gate
-    const blockedSameDay = evaluateMasteryProgression({
+    // Same-day 3 -> 4 with unprompted recall promotes cleanly (no sleep gate)
+    const promotedSameDay = evaluateMasteryProgression({
       currentLevel: 3,
       proposedLevel: 4,
-      hoursSinceLastTest: 6,
+      hoursSinceLastTest: 0,
       unpromptedRecall: true,
     });
-    expect(blockedSameDay.nextLevel).toBe(3);
-    expect(blockedSameDay.sleepGateHeld).toBe(true);
+    expect(promotedSameDay.nextLevel).toBe(4);
+    expect(promotedSameDay.sleepGateHeld).toBe(false);
 
-    // >=12h but prompted (not unprompted) is still blocked
+    // Even with no elapsed-hours measurement (null), unprompted recall promotes
+    const promotedNullHours = evaluateMasteryProgression({
+      currentLevel: 3,
+      proposedLevel: 4,
+      hoursSinceLastTest: null,
+      unpromptedRecall: true,
+    });
+    expect(promotedNullHours.nextLevel).toBe(4);
+    expect(promotedNullHours.sleepGateHeld).toBe(false);
+
+    // Prompted recall still cannot reach level 4+
     const blockedPrompted = evaluateMasteryProgression({
       currentLevel: 3,
       proposedLevel: 4,
@@ -54,9 +64,10 @@ describe('@socrates/pedagogy — LHTL Cognitive Heuristics', () => {
       unpromptedRecall: false,
     });
     expect(blockedPrompted.nextLevel).toBe(3);
-    expect(blockedPrompted.sleepGateHeld).toBe(true);
+    expect(blockedPrompted.sleepGateHeld).toBe(false);
+    expect(blockedPrompted.reason).toBe('unprompted_recall_required');
 
-    // >=12h + unprompted recall promotes 3 -> 4
+    // Long elapsed time + unprompted recall still promotes 3 -> 4
     const promoted = evaluateMasteryProgression({
       currentLevel: 3,
       proposedLevel: 4,

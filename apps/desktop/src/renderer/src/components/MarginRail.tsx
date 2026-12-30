@@ -6,12 +6,13 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react';
-import type { MarginThread } from '@socrates/contracts';
+import type { LessonVisualOverlay, MarginThread } from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
 import { MarkdownContent } from '../lib/markdown';
 
 export interface MarginRailProps {
   coreClient: CoreRpcClientLike;
+  courseId?: string;
   targetType: 'course_lesson' | 'riddled_note';
   targetId: string;
   threads: MarginThread[];
@@ -20,12 +21,39 @@ export interface MarginRailProps {
   onCaptureSelection?: () => string;
   surroundingContext?: string;
   onThreadsChange: (threads: MarginThread[], orphanedCount: number) => void;
+  onOverlayCreated?: (overlay: LessonVisualOverlay) => void;
   /** Defaults to ON: learners predict before asking AI in the margin. */
   defaultPredictFirst?: boolean;
 }
 
+type VisualKindChoice = 'diagram' | 'interactive_schema' | 'layered_svg' | 'step_diagram';
+type LayoutAlignChoice = 'center' | 'right_sticky';
+
+interface PendingVisualConfirmation {
+  title: string;
+  quote: string;
+  promptWithPrediction: string;
+  visualKind: VisualKindChoice;
+  layoutAlign: LayoutAlignChoice;
+}
+
+function isVisualRequestPrompt(prompt: string, mode: string): boolean {
+  if (mode === 'visualize') return true;
+  return /\b(diagram|diagrammatic|visual|visualize|visualise|visualization|image|draw|drawing|chart|graph|schema|slider|plot|illustrate)\b/i.test(prompt);
+}
+
+function deterministicHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 export const MarginRail: React.FC<MarginRailProps> = ({
   coreClient,
+  courseId,
   targetType,
   targetId,
   threads,
@@ -34,6 +62,7 @@ export const MarginRail: React.FC<MarginRailProps> = ({
   onCaptureSelection,
   surroundingContext,
   onThreadsChange,
+  onOverlayCreated,
   defaultPredictFirst = true,
 }) => {
   const [anchorQuote, setAnchorQuote] = useState(selectedQuote ?? '');
@@ -47,6 +76,7 @@ export const MarginRail: React.FC<MarginRailProps> = ({
   const [replyingId, setReplyingId] = useState<string | null>(null);
   const [showOrphaned, setShowOrphaned] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingVisual, setPendingVisual] = useState<PendingVisualConfirmation | null>(null);
 
   // Sync external selection prop when provided
   React.useEffect(() => {
@@ -79,6 +109,24 @@ export const MarginRail: React.FC<MarginRailProps> = ({
         ? `My prediction: ${predictionText}\nQuestion: ${userPrompt}`
         : userPrompt;
 
+    // New #8: Visual generation is confirmation-gated. Never generate or
+    // insert a visual before the learner explicitly confirms.
+    if (isVisualRequestPrompt(userPrompt, mode)) {
+      const proposedTitle = userPrompt
+        .replace(/^(please\s+)?(draw|create|generate|make|show|illustrate|plot)\s+(a\s+|an\s+)?/i, '')
+        .slice(0, 64)
+        .trim();
+      setPendingVisual({
+        title: proposedTitle || quote.slice(0, 48) || 'Lesson Visual',
+        quote,
+        promptWithPrediction,
+        visualKind: pendingVisual?.visualKind ?? 'diagram',
+        layoutAlign: pendingVisual?.layoutAlign ?? 'center',
+      });
+      setError(null);
+      return;
+    }
+
     setCreating(true);
     setError(null);
     try {
@@ -92,6 +140,63 @@ export const MarginRail: React.FC<MarginRailProps> = ({
       });
       const next = [created, ...threads];
       onThreadsChange(next, orphanedCount);
+      setPrompt('');
+      setPrediction('');
+      setQuickLookup(false);
+      setAnchorQuote('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleCancelVisualConfirmation = (): void => {
+    setPendingVisual(null);
+    setError(null);
+  };
+
+  const handleConfirmVisual = async (): Promise<void> => {
+    if (!pendingVisual || creating) return;
+    setCreating(true);
+    setError(null);
+    try {
+      let overlay: LessonVisualOverlay | null = null;
+      if (courseId && targetType === 'course_lesson') {
+        overlay = await coreClient.call('overlays.saveConfirmed', {
+          courseId,
+          lessonId: targetId,
+          anchorParagraphHash: deterministicHash(
+            `${targetId}:${pendingVisual.quote}:${pendingVisual.title}`,
+          ),
+          anchorQuote: pendingVisual.quote,
+          visualKind: pendingVisual.visualKind,
+          title: pendingVisual.title,
+          payloadJson: JSON.stringify({
+            deterministic: true,
+            visualKind: pendingVisual.visualKind,
+            title: pendingVisual.title,
+            sourcePrompt: pendingVisual.promptWithPrediction,
+            estimatedUsd: 0,
+          }),
+          layoutAlign: pendingVisual.layoutAlign,
+          userConfirmed: true,
+          estimatedUsd: 0,
+        });
+        if (overlay) onOverlayCreated?.(overlay);
+      }
+
+      const created = await coreClient.call('margins.createThread', {
+        targetType,
+        targetId,
+        anchorQuote: pendingVisual.quote,
+        mode: mode === 'visualize' ? 'visualize' : mode,
+        userPrompt: pendingVisual.promptWithPrediction,
+        surroundingContext,
+      });
+      const next = [created, ...threads];
+      onThreadsChange(next, orphanedCount);
+      setPendingVisual(null);
       setPrompt('');
       setPrediction('');
       setQuickLookup(false);
@@ -245,6 +350,124 @@ export const MarginRail: React.FC<MarginRailProps> = ({
 
         {error && <p className="text-[11px] text-red-600">{error}</p>}
       </form>
+
+      {/* New #8: Mandatory Visual Generation Confirmation Card */}
+      {pendingVisual && (
+        <div
+          data-testid="visual-confirm-card"
+          className="rounded-2xl border border-[#0071E3]/30 bg-[#F5F9FF] p-4 space-y-3 shadow-sm"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#1D1D1F]">
+              Visual Generation Confirmation
+            </span>
+            <span className="rounded-full bg-white border border-black/[0.08] px-2 py-0.5 text-[10px] font-semibold text-[#6E6E73]">
+              Requires explicit confirmation
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-[#6E6E73]" htmlFor="visual-confirm-title">
+              Proposed Visual Title
+            </label>
+            <input
+              id="visual-confirm-title"
+              type="text"
+              dir="auto"
+              value={pendingVisual.title}
+              onChange={(e) =>
+                setPendingVisual((prev) =>
+                  prev ? { ...prev, title: e.target.value } : prev,
+                )
+              }
+              aria-label="Proposed visual title"
+              className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-[#6E6E73]" htmlFor="visual-confirm-kind">
+                Visual Kind
+              </label>
+              <select
+                id="visual-confirm-kind"
+                aria-label="Visual kind"
+                value={pendingVisual.visualKind}
+                onChange={(e) =>
+                  setPendingVisual((prev) =>
+                    prev
+                      ? { ...prev, visualKind: e.target.value as VisualKindChoice }
+                      : prev,
+                  )
+                }
+                className="w-full rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+              >
+                <option value="diagram">Diagram</option>
+                <option value="interactive_schema">Interactive Slider Schema</option>
+                <option value="layered_svg">Layered SVG</option>
+                <option value="step_diagram">Step Diagram</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-[#6E6E73]" htmlFor="visual-confirm-layout">
+                Layout Alignment
+              </label>
+              <select
+                id="visual-confirm-layout"
+                aria-label="Layout alignment"
+                value={pendingVisual.layoutAlign}
+                onChange={(e) =>
+                  setPendingVisual((prev) =>
+                    prev
+                      ? { ...prev, layoutAlign: e.target.value as LayoutAlignChoice }
+                      : prev,
+                  )
+                }
+                className="w-full rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+              >
+                <option value="center">Center editorial figure</option>
+                <option value="right_sticky">Right sticky column</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-black/[0.06] bg-white px-3 py-2 text-[11px] text-[#424245] space-y-1">
+            <div>
+              <span className="font-semibold text-[#1D1D1F]">Anchor quote:</span>{' '}
+              &ldquo;{pendingVisual.quote}&rdquo;
+            </div>
+            <div>
+              <span className="font-semibold text-[#1D1D1F]">Estimated Cost:</span>{' '}
+              $0.00 USD (local deterministic)
+            </div>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-[#424245]">
+            Saved as a non-destructive overlay — lesson text will NOT be modified.
+          </p>
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleCancelVisualConfirmation}
+              className="rounded-xl border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-[#424245] hover:bg-black/[0.03] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={creating || !pendingVisual.title.trim()}
+              onClick={() => void handleConfirmVisual()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0071E3] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0077ED] disabled:opacity-40 cursor-pointer"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>{creating ? 'Saving...' : 'Confirm & Generate'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Active Margin Threads */}
       {activeThreads.length === 0 ? (

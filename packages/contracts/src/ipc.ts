@@ -28,6 +28,28 @@ import {
   ShellExecResultSchema,
   ShellPolicySchema,
 } from './m2.js';
+import {
+  AdaptiveLearningProfileSchema,
+  CognitiveProfileDocumentSchema,
+  CompletedCoursesStatusSchema,
+  CourseFileEntrySchema,
+  CrossConceptRecommendationsResultSchema,
+  DelayedUnassistedAccuracySchema,
+  LearnerProfileSummarySchema,
+  LearningPatternsReportSchema,
+  LessonVisualKindSchema,
+  LessonVisualLayoutAlignSchema,
+  LessonVisualOverlaySchema,
+  MaintenanceExamQueueItemSchema,
+  PredictVerticalMasteryResultSchema,
+  QuestionFormatSchema,
+  RetrievalModeSchema,
+  SpecificSessionPraiseSchema,
+  SyllabusEntrySchema,
+  TrainVerticalDktResultSchema,
+  WeeklyMilestoneProgressSchema,
+  WeeklyMilestoneRecordSchema,
+} from './wave2.js';
 
 /**
  * Shared IPC & RPC protocol contracts between:
@@ -86,6 +108,8 @@ export const CourseCardSummarySchema = z.object({
   dueCardCount: z.number().int().nonnegative(),
   totalCardCount: z.number().int().nonnegative(),
   examTarget: ExamTargetSummarySchema.nullable().optional(),
+  completedAt: z.string().nullable().optional(),
+  defaultQuestionFormat: QuestionFormatSchema.optional(),
   updatedAt: z.string(),
 });
 export type CourseCardSummary = z.infer<typeof CourseCardSummarySchema>;
@@ -282,6 +306,8 @@ export const CoreRpcSchemas = {
       sourceEvent: z
         .enum(['fsrs_review', 'alvar_check', 'socratic_synthetic_again', 'offline_drill'])
         .default('fsrs_review'),
+      retrievalMode: RetrievalModeSchema.optional(),
+      unassisted: z.boolean().optional(),
     }),
     result: z.object({
       cardId: z.string(),
@@ -292,6 +318,8 @@ export const CoreRpcSchemas = {
       scheduledDays: z.number().int().nonnegative(),
       sleepGateHeld: z.boolean(),
       knowledgeCollapseProtected: z.boolean(),
+      consolidatedSessions: z.number().int().nonnegative().optional(),
+      isConsolidated: z.boolean().optional(),
     }),
   },
   'importers.importMirJsonl': {
@@ -686,6 +714,273 @@ export const CoreRpcSchemas = {
       installedFrom: z.string(),
     }),
   },
+
+  // --- M3.5 Wave 2: Milestones, Verbal Praise, Delayed Exam, Completed Courses, DKT, TTM, Syllabus, Overlays, Course Files, Patterns & IQ ---
+  'milestones.getProgress': {
+    params: z.object({ courseId: z.string().optional() }).default({}),
+    result: WeeklyMilestoneProgressSchema,
+  },
+  'milestones.upsert': {
+    params: z.object({
+      courseId: z.string().nullable().optional(),
+      weekStartIso: z.string().optional(),
+      targetReviews: z.number().int().min(1),
+      targetSessions: z.number().int().min(1),
+      targetConcepts: z.number().int().min(0).optional(),
+      notes: z.string().nullable().optional(),
+    }),
+    result: WeeklyMilestoneRecordSchema,
+  },
+  'study.getSessionPraise': {
+    params: z.object({ sessionId: z.string().min(1) }),
+    result: SpecificSessionPraiseSchema,
+  },
+  'fsrs.getDelayedExamQueue': {
+    params: z
+      .object({
+        courseId: z.string().optional(),
+        conceptIds: z.array(z.string()).optional(),
+        limit: z.number().int().positive().max(100).default(15),
+      })
+      .default({ limit: 15 }),
+    result: z.object({
+      items: z.array(z.unknown()),
+      highestTier: z.enum(['standard', 'transfer_1w', 'transfer_1m', 'transfer_6m']),
+      unassistedRequired: z.boolean(),
+    }),
+  },
+  'fsrs.getDelayedAccuracy': {
+    params: z.object({ courseId: z.string().optional() }).default({}),
+    result: DelayedUnassistedAccuracySchema,
+  },
+  'courses.markCompleted': {
+    params: z.object({
+      courseId: z.string().min(1),
+      completed: z.boolean().default(true),
+    }),
+    result: z.object({
+      courseId: z.string(),
+      completedAt: z.string().nullable(),
+    }),
+  },
+  'courses.getCompletedStatus': {
+    params: z.object({ fadingThreshold: z.number().min(0.1).max(0.99).optional() }).default({}),
+    result: CompletedCoursesStatusSchema,
+  },
+  'courses.getMaintenanceExam': {
+    params: z.object({
+      courseId: z.string().min(1),
+      limit: z.number().int().positive().max(50).optional(),
+      fadingThreshold: z.number().min(0.1).max(0.99).optional(),
+    }),
+    result: z.object({
+      courseId: z.string(),
+      items: z.array(MaintenanceExamQueueItemSchema),
+    }),
+  },
+  'courses.setQuestionFormat': {
+    params: z.object({
+      courseId: z.string().min(1),
+      defaultQuestionFormat: QuestionFormatSchema,
+    }),
+    result: z.object({
+      courseId: z.string(),
+      defaultQuestionFormat: QuestionFormatSchema,
+    }),
+  },
+  'dkt.trainVertical': {
+    params: z.object({
+      vertical: z.string().min(1),
+      hiddenDim: z.number().int().min(8).max(128).optional(),
+      epochs: z.number().int().min(1).max(100).optional(),
+      learningRate: z.number().positive().optional(),
+    }),
+    result: TrainVerticalDktResultSchema,
+  },
+  'dkt.predictVertical': {
+    params: z.object({ vertical: z.string().min(1) }),
+    result: PredictVerticalMasteryResultSchema,
+  },
+  'dkt.getRecommendations': {
+    params: z.object({
+      vertical: z.string().min(1),
+      limit: z.number().int().positive().max(50).optional(),
+    }),
+    result: CrossConceptRecommendationsResultSchema,
+  },
+  'authoring.compileDraft': {
+    params: z.object({
+      courseSlug: z.string().min(1),
+      courseTitle: z.string().min(1),
+      domain: z.string().min(1),
+      defaultQuestionFormat: QuestionFormatSchema.optional(),
+      sources: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            title: z.string().min(1),
+            rawText: z.string().min(1),
+            kind: z.enum(['pdf', 'course_lesson', 'user_note', 'official_key']).optional(),
+          }),
+        )
+        .min(1),
+    }),
+    result: z.record(z.string(), z.unknown()),
+  },
+  'authoring.publishDraft': {
+    params: z.object({
+      draft: z.record(z.string(), z.unknown()),
+    }),
+    result: z.object({
+      courseId: z.string(),
+      slug: z.string(),
+      contentVersion: z.string(),
+      installedPath: z.string(),
+      importedLessons: z.number().int().nonnegative(),
+      importedConcepts: z.number().int().nonnegative(),
+      importedQuestions: z.number().int().nonnegative(),
+    }),
+  },
+  'syllabus.getPromptAndTemplate': {
+    params: z
+      .object({
+        courseTitle: z.string().optional(),
+        examDate: z.string().optional(),
+        extraContext: z.string().optional(),
+      })
+      .default({}),
+    result: z.object({
+      headers: z.array(z.string()),
+      csvTemplate: z.string(),
+      copyablePrompt: z.string(),
+    }),
+  },
+  'syllabus.parseCsv': {
+    params: z.object({ csvText: z.string() }),
+    result: z.object({
+      entries: z.array(SyllabusEntrySchema),
+      errors: z.array(z.object({ line: z.number().int(), message: z.string() })),
+      totalHours: z.number(),
+      totalExamWeight: z.number(),
+      detectedExamDate: z.string().nullable(),
+    }),
+  },
+  'syllabus.importToCourse': {
+    params: z.object({
+      courseId: z.string().min(1),
+      csvText: z.string().min(1),
+      examTitle: z.string().optional(),
+      examDate: z.string().optional(),
+    }),
+    result: z.object({
+      sourceId: z.string(),
+      sourceTitle: z.string(),
+      entries: z.array(SyllabusEntrySchema),
+      totalHours: z.number(),
+      totalExamWeight: z.number(),
+      detectedExamDate: z.string().nullable(),
+      examDate: z.string().nullable(),
+      examTargetId: z.string().nullable(),
+    }),
+  },
+  'overlays.list': {
+    params: z.object({
+      courseId: z.string().min(1),
+      lessonId: z.string().min(1),
+    }),
+    result: z.object({
+      overlays: z.array(LessonVisualOverlaySchema),
+    }),
+  },
+  'overlays.saveConfirmed': {
+    params: z.object({
+      courseId: z.string().min(1),
+      lessonId: z.string().min(1),
+      anchorParagraphHash: z.string().min(1),
+      anchorQuote: z.string().min(1),
+      visualKind: LessonVisualKindSchema,
+      title: z.string().min(1),
+      payloadJson: z.string().min(1),
+      layoutAlign: LessonVisualLayoutAlignSchema.default('center'),
+      userConfirmed: z.literal(true),
+      estimatedUsd: z.number().nonnegative().default(0),
+    }),
+    result: LessonVisualOverlaySchema,
+  },
+  'overlays.delete': {
+    params: z.object({ overlayId: z.string().min(1) }),
+    result: z.object({ deleted: z.boolean() }),
+  },
+  'courseFiles.list': {
+    params: z.object({ courseId: z.string().min(1) }),
+    result: z.object({ files: z.array(CourseFileEntrySchema) }),
+  },
+  'courseFiles.add': {
+    params: z.object({
+      courseId: z.string().min(1),
+      fileName: z.string().min(1),
+      contentBase64: z.string(),
+      subfolder: z.string().optional(),
+    }),
+    result: CourseFileEntrySchema,
+  },
+  'courseFiles.delete': {
+    params: z.object({
+      courseId: z.string().min(1),
+      relativePath: z.string().min(1),
+    }),
+    result: z.object({ deleted: z.boolean() }),
+  },
+  'courseFiles.indexToSource': {
+    params: z.object({
+      courseId: z.string().min(1),
+      relativePath: z.string().min(1),
+      extractedTextOverride: z.string().optional(),
+    }),
+    result: z.object({
+      sourceId: z.string(),
+      sha256: z.string(),
+      kind: z.enum(['pdf', 'user_note', 'course_lesson']),
+      title: z.string(),
+      uriOrPath: z.string(),
+      relativePath: z.string(),
+      alreadyIndexed: z.boolean(),
+      excerpt: z.string().nullable(),
+    }),
+  },
+  'analytics.getLearningPatterns': {
+    params: z.object({ courseId: z.string().optional() }).default({}),
+    result: LearningPatternsReportSchema,
+  },
+  'analytics.exportLearnerSummary': {
+    params: z.object({ courseId: z.string().optional() }).default({}),
+    result: z.object({
+      summary: LearnerProfileSummarySchema,
+      path: z.string(),
+    }),
+  },
+  'cognitive.getProfile': {
+    params: z.object({}).default({}),
+    result: z.object({
+      profile: CognitiveProfileDocumentSchema.nullable(),
+      adaptive: AdaptiveLearningProfileSchema,
+    }),
+  },
+  'cognitive.importIqReport': {
+    params: z.object({
+      rawText: z.string().optional(),
+      structured: z.record(z.string(), z.unknown()).optional(),
+    }),
+    result: z.object({
+      profile: CognitiveProfileDocumentSchema,
+      adaptive: AdaptiveLearningProfileSchema,
+      path: z.string(),
+    }),
+  },
+  'cognitive.deleteProfile': {
+    params: z.object({}).default({}),
+    result: z.object({ deleted: z.boolean() }),
+  },
 } as const;
 
 export type CoreRpcMethod = keyof typeof CoreRpcSchemas;
@@ -764,6 +1059,35 @@ export const RENDERER_ALLOWED_METHODS: ReadonlySet<string> = new Set<CoreRpcMeth
   'registry.listCatalog',
   'registry.lintCourseDir',
   'registry.installCourse',
+  'milestones.getProgress',
+  'milestones.upsert',
+  'study.getSessionPraise',
+  'fsrs.getDelayedExamQueue',
+  'fsrs.getDelayedAccuracy',
+  'courses.markCompleted',
+  'courses.getCompletedStatus',
+  'courses.getMaintenanceExam',
+  'courses.setQuestionFormat',
+  'dkt.trainVertical',
+  'dkt.predictVertical',
+  'dkt.getRecommendations',
+  'authoring.compileDraft',
+  'authoring.publishDraft',
+  'syllabus.getPromptAndTemplate',
+  'syllabus.parseCsv',
+  'syllabus.importToCourse',
+  'overlays.list',
+  'overlays.saveConfirmed',
+  'overlays.delete',
+  'courseFiles.list',
+  'courseFiles.add',
+  'courseFiles.delete',
+  'courseFiles.indexToSource',
+  'analytics.getLearningPatterns',
+  'analytics.exportLearnerSummary',
+  'cognitive.getProfile',
+  'cognitive.importIqReport',
+  'cognitive.deleteProfile',
 ]);
 
 export const RpcRequestEnvelopeSchema = z.object({

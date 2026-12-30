@@ -575,7 +575,7 @@ export function listCoursesWithStats(db: Database.Database): {
 
   const courseRows = db
     .prepare(
-      `SELECT id, slug, title, domain, content_version, updated_at
+      `SELECT id, slug, title, domain, content_version, updated_at, completed_at, default_question_format
        FROM courses
        ORDER BY installed_at ASC, title ASC`,
     )
@@ -586,6 +586,8 @@ export function listCoursesWithStats(db: Database.Database): {
     domain: string;
     content_version: string;
     updated_at: string;
+    completed_at: string | null;
+    default_question_format: 'mcq_primary' | 'mixed' | null;
   }>;
 
   const conceptStatsStmt = db.prepare(`
@@ -647,6 +649,12 @@ export function listCoursesWithStats(db: Database.Database): {
       dueCardCount: fStats.due_cards ?? 0,
       totalCardCount: fStats.total_cards,
       examTarget,
+      completedAt: row.completed_at ?? null,
+      defaultQuestionFormat:
+        row.default_question_format ??
+        (row.slug.includes('mir') || row.domain.toLowerCase().includes('mir')
+          ? 'mcq_primary'
+          : 'mixed'),
       updatedAt: row.updated_at,
     };
   });

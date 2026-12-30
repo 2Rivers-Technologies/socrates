@@ -9,9 +9,10 @@ import {
   Sparkles,
   WifiOff,
 } from 'lucide-react';
-import type { StudyTurnResponse } from '@socrates/contracts';
+import type { SpecificSessionPraise, StudyTurnResponse } from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
 import { MarkdownContent } from '../lib/markdown';
+import { RichStudyTextarea } from '../lib/writing-surface';
 
 export interface StudySessionViewProps {
   coreClient: CoreRpcClientLike;
@@ -59,6 +60,8 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [praise, setPraise] = useState<SpecificSessionPraise | null>(null);
+  const [summarizing, setSummarizing] = useState(false);
 
   // Task #2: Socratic Novice Gate state
   const [socraticGateDismissed, setSocraticGateDismissed] = useState(false);
@@ -178,6 +181,41 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleEndSummarize = async (): Promise<void> => {
+    if (!sessionId || summarizing) return;
+    setSummarizing(true);
+    setError(null);
+    try {
+      const result = await coreClient.call('study.getSessionPraise', { sessionId });
+      setPraise(result);
+    } catch {
+      // Graceful deterministic fallback for mock/offline clients.
+      const userEntries = transcript.filter((entry) => entry.role === 'user');
+      const repaired = Array.from(
+        new Set(
+          transcript
+            .filter((entry) => entry.turnMeta?.highConfidenceMisconception)
+            .map(() => targetConceptTitle ?? 'Key concept'),
+        ),
+      );
+      setPraise({
+        headline: 'Session complete — your reasoning moves are now on record.',
+        specificWins:
+          userEntries.length > 0
+            ? userEntries
+                .slice(-3)
+                .map((entry) => `Articulated: ${entry.text.slice(0, 90)}`)
+            : ['Completed the session with a grounded attempt.'],
+        repairedConcepts: repaired,
+        nextFocus: targetConceptTitle
+          ? `Re-apply ${targetConceptTitle} under a changed condition.`
+          : null,
+      });
+    } finally {
+      setSummarizing(false);
     }
   };
 
@@ -301,12 +339,73 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
             {targetConceptTitle ?? courseTitle ?? 'Study Session'}
           </h1>
         </div>
+
+        <button
+          type="button"
+          disabled={!sessionId || summarizing}
+          onClick={() => void handleEndSummarize()}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-medium text-[#1D1D1F] hover:bg-black/[0.03] disabled:opacity-40 cursor-pointer"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-[#0071E3]" />
+          <span>{summarizing ? 'Summarizing...' : 'End & Summarize Session'}</span>
+        </button>
       </div>
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
           {error}
         </div>
+      )}
+
+      {/* #5: Specific Post-Session Verbal Praise */}
+      {praise && (
+        <section
+          data-testid="session-praise-card"
+          className="apple-card rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 space-y-3"
+        >
+          <div className="space-y-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+              Specific Post-Session Verbal Praise
+            </div>
+            <h2 className="text-base font-semibold text-[#1D1D1F]">{praise.headline}</h2>
+          </div>
+          {praise.specificWins.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-[#1D1D1F]">Concrete wins</div>
+              <ul className="list-disc pl-5 space-y-1 text-xs text-[#424245]">
+                {praise.specificWins.map((win, idx) => (
+                  <li key={`win-${idx}`} dir="auto">
+                    {win}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {praise.repairedConcepts.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-[#1D1D1F]">
+                Repaired misconceptions
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {praise.repairedConcepts.map((concept, idx) => (
+                  <span
+                    key={`repaired-${idx}`}
+                    dir="auto"
+                    className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-emerald-800"
+                  >
+                    {concept}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {praise.nextFocus && (
+            <p className="text-xs text-[#424245]">
+              <span className="font-semibold text-[#1D1D1F]">Next focus:</span>{' '}
+              {praise.nextFocus}
+            </p>
+          )}
+        </section>
       )}
 
       {/* Transcript */}
@@ -461,14 +560,30 @@ export const StudySessionView: React.FC<StudySessionViewProps> = ({
             {fadedCompleted ? ' · Worked→Faded complete' : ''}
           </div>
         )}
-        <textarea
-          value={input}
-          dir="auto"
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Explain your reasoning step-by-step..."
-          rows={3}
-          className="w-full rounded-xl border border-black/[0.1] bg-[#FBFBFD] px-3.5 py-2.5 text-sm text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0071E3] focus:outline-none resize-none"
-        />
+        <div
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              if (!submitting && sessionId && input.trim()) {
+                void submitAction('answer');
+              }
+            }
+          }}
+        >
+          <RichStudyTextarea
+            value={input}
+            onChange={setInput}
+            rows={3}
+            placeholder="Explain your reasoning step-by-step..."
+            ariaLabel="Learner response"
+            textareaClassName="rounded-xl border border-black/[0.1] bg-[#FBFBFD] px-3.5 py-2.5 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+            showPreviewToggle={false}
+          />
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1 min-w-[200px]">

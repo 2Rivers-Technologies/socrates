@@ -11,6 +11,7 @@ import {
   Maximize2,
   Minimize2,
   Moon,
+  PanelLeft,
   PanelRight,
   Pause,
   Play,
@@ -22,12 +23,24 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildDefaultPointQuestionsFromParts,
+  evaluateTelemetryChannel,
+  gradePointToPartAnswer,
+  INTERACTIVE_SCHEMA_PRESETS,
+  resolveTelemetryChannels,
+  sampleTelemetryCurve,
   VisualizerHostController,
+  type InteractiveSchemaDefinition,
+  type PointToPartGradeResult,
+  type PointToPartQuestion,
+  type TelemetryChannel,
+  type TelemetryPresetId,
   type VisualizerEvent,
   type VisualizerPluginId,
 } from '@socrates/visualizers-sdk';
 import type { CoreRpcClientLike } from '../lib/core-client';
 import { CodeLabPanel } from './CodeLabPanel';
+import { InteractiveSchemaPanel } from './InteractiveSchemaPanel';
 
 export interface VisualizerFrameProps {
   id?: string;
@@ -39,6 +52,10 @@ export interface VisualizerFrameProps {
   coreClient?: CoreRpcClientLike;
   courseId?: string;
   forceLabelsHidden?: boolean;
+  /** Optional explicit 3D "Point to the Part" question; auto-activates quiz mode. */
+  pointQuizQuestion?: PointToPartQuestion | null;
+  /** Fired on every graded raycasted part click for FSRS-6 logging. */
+  onPointQuizResult?: (result: PointToPartGradeResult) => void;
 }
 
 interface DiscoveredPart {
@@ -73,6 +90,54 @@ function parseStepCount(kind: VisualizerPluginId, payloadBase64: string): number
   }
 }
 
+function parseTelemetryConfig(
+  kind: VisualizerPluginId,
+  payloadBase64: string,
+): ReturnType<typeof resolveTelemetryChannels> {
+  if (kind !== 'three-cad') return null;
+  try {
+    const binary = atob(payloadBase64);
+    const trimmed = binary.trimStart();
+    if (!trimmed.startsWith('{')) return null;
+    const parsed = JSON.parse(binary) as Record<string, unknown>;
+    return resolveTelemetryChannels({
+      preset: typeof parsed.preset === 'string' ? parsed.preset : undefined,
+      telemetryPreset:
+        typeof parsed.telemetryPreset === 'string'
+          ? (parsed.telemetryPreset as TelemetryPresetId)
+          : undefined,
+      telemetryChannels: Array.isArray(parsed.telemetryChannels)
+        ? (parsed.telemetryChannels as TelemetryChannel[])
+        : undefined,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function formatTelemetryValue(channel: TelemetryChannel, value: number): string {
+  const span = Math.abs(channel.max - channel.min);
+  const decimals = span <= 3 ? 2 : span <= 20 ? 1 : 0;
+  return value.toFixed(decimals);
+}
+
+function normalizeQuizPartKey(id: string): string {
+  return id
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function sendQuizHighlights(
+  host: VisualizerHostController | null | undefined,
+  parts: Array<{ partId: string; color: string; pulse?: boolean }>,
+): void {
+  const raw = host as unknown as { post?: (message: unknown) => void } | null | undefined;
+  if (raw && typeof raw.post === 'function') {
+    raw.post({ type: 'viz.quizHighlightParts', parts });
+  }
+}
+
 export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   kind,
   title,
@@ -82,6 +147,8 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   coreClient,
   courseId,
   forceLabelsHidden = false,
+  pointQuizQuestion = null,
+  onPointQuizResult,
 }) => {
   if (kind === 'code-lab') {
     return (
@@ -93,6 +160,20 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
         theme={theme}
       />
     );
+  }
+
+  if (kind === 'interactive-schema') {
+    let parsedSchema: InteractiveSchemaDefinition = INTERACTIVE_SCHEMA_PRESETS.parabola_shift;
+    try {
+      const decoded = atob(payloadBase64);
+      const raw = JSON.parse(decoded) as InteractiveSchemaDefinition;
+      if (raw && (raw.mode === 'function_curve' || raw.mode === 'causal_svg_states')) {
+        parsedSchema = raw;
+      }
+    } catch {
+      // Fall back to default interactive parabola schema if payload isn't valid base64 JSON
+    }
+    return <InteractiveSchemaPanel schema={parsedSchema} />;
   }
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -121,10 +202,74 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   // Inline 2D diagram zoom (layered-svg / step-diagram)
   const [svgZoom, setSvgZoom] = useState(1);
 
+  // Left-side synced 3D telemetry drawer
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+
+  // 3D "Point to the Part" interactive quiz state
+  const [quizActive, setQuizActive] = useState(false);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizAttempts, setQuizAttempts] = useState(0);
+  const [quizResult, setQuizResult] = useState<PointToPartGradeResult | null>(null);
+
   const stepCount = useMemo(
     () => parseStepCount(kind, payloadBase64),
     [kind, payloadBase64],
   );
+
+  const telemetry = useMemo(
+    () => parseTelemetryConfig(kind, payloadBase64),
+    [kind, payloadBase64],
+  );
+
+  const telemetrySamples = useMemo(
+    () =>
+      telemetry
+        ? telemetry.channels.map((channel) => ({
+            channel,
+            points: sampleTelemetryCurve(channel, 120),
+          }))
+        : [],
+    [telemetry],
+  );
+
+  const autoQuizDeck = useMemo(
+    () => buildDefaultPointQuestionsFromParts(parts),
+    [parts],
+  );
+  const quizForced = Boolean(pointQuizQuestion);
+  const quizModeActive = quizForced || quizActive;
+  const activeQuizQuestion =
+    pointQuizQuestion ?
+      pointQuizQuestion
+    : quizModeActive && autoQuizDeck.length > 0
+      ? autoQuizDeck[quizIndex % autoQuizDeck.length]
+      : null;
+  const currentQuizQuestionId = activeQuizQuestion?.id ?? null;
+  const labelsSuppressed = forceLabelsHidden || quizModeActive;
+
+  const quizTargetLabel = useMemo(() => {
+    if (!activeQuizQuestion) return '';
+    const targetKey = normalizeQuizPartKey(activeQuizQuestion.targetPartId);
+    const found = parts.find((part) => normalizeQuizPartKey(part.id) === targetKey);
+    if (found) return found.label;
+    const prompt = activeQuizQuestion.prompt ?? '';
+    if (prompt.toLowerCase().startsWith('point to:')) {
+      return prompt.slice('point to:'.length).trim();
+    }
+    return activeQuizQuestion.targetPartId;
+  }, [activeQuizQuestion, parts]);
+
+  const quizActiveRef = useRef(false);
+  const quizQuestionRef = useRef<PointToPartQuestion | null>(null);
+  const quizAttemptsRef = useRef(0);
+  const labelsSuppressedRef = useRef(false);
+  const onPointQuizResultRef = useRef<
+    ((result: PointToPartGradeResult) => void) | undefined
+  >(onPointQuizResult);
+  quizActiveRef.current = quizModeActive;
+  quizQuestionRef.current = activeQuizQuestion;
+  labelsSuppressedRef.current = labelsSuppressed;
+  onPointQuizResultRef.current = onPointQuizResult;
 
   // Escape key closes the floating in-app overlay window cleanly
   useEffect(() => {
@@ -155,10 +300,30 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
       } else if (event.type === 'viz.partClick') {
         setActivePart(event.label || event.partId);
         setSelectedPartId(event.partId);
+        const question = quizActiveRef.current ? quizQuestionRef.current : null;
+        if (question) {
+          const attemptNumber = quizAttemptsRef.current + 1;
+          quizAttemptsRef.current = attemptNumber;
+          setQuizAttempts(attemptNumber);
+          const result = gradePointToPartAnswer(question, event.partId, attemptNumber);
+          setQuizResult(result);
+          onPointQuizResultRef.current?.(result);
+          if (result.isCorrect) {
+            sendQuizHighlights(host, [
+              { partId: event.partId, color: '#22c55e', pulse: true },
+              { partId: question.targetPartId, color: '#22c55e', pulse: true },
+            ]);
+          } else {
+            sendQuizHighlights(host, [
+              { partId: event.partId, color: '#ef4444', pulse: false },
+              { partId: question.targetPartId, color: '#f59e0b', pulse: true },
+            ]);
+          }
+        }
       } else if (event.type === 'viz.partHover') {
         setActivePart(event.partId ? event.label ?? event.partId : null);
       } else if (event.type === 'viz.stateChanged') {
-        if (typeof event.labelsVisible === 'boolean') {
+        if (typeof event.labelsVisible === 'boolean' && !labelsSuppressedRef.current) {
           setLabelsVisible(event.labelsVisible);
         }
         if (typeof event.explodeFactor === 'number') {
@@ -166,6 +331,12 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
         }
         if (typeof event.stepIndex === 'number') {
           setStepIndex(event.stepIndex);
+        }
+        const rawPhase = (event as VisualizerEvent & { animPhase?: number }).animPhase;
+        if (typeof rawPhase === 'number') {
+          setAnimPhase(rawPhase);
+        } else if (typeof event.animationPhase === 'number') {
+          setAnimPhase(event.animationPhase);
         }
         if (event.renderMode) {
           setRenderMode(event.renderMode);
@@ -181,9 +352,6 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
 
     const bytes = base64ToArrayBuffer(payloadBase64);
     host.load({ bytes, mimeType });
-    if (forceLabelsHidden) {
-      host.toggleLabels(false);
-    }
 
     return () => {
       host.dispose();
@@ -192,16 +360,26 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   }, [kind, mimeType, payloadBase64, theme]);
 
   useEffect(() => {
-    if (forceLabelsHidden) {
-      setLabelsVisible(false);
-      hostRef.current?.toggleLabels(false);
-    } else {
-      setLabelsVisible(true);
-      hostRef.current?.toggleLabels(true);
-    }
+    if (expanded && telemetry) setTelemetryOpen(true);
+  }, [expanded, telemetry]);
+
+  useEffect(() => {
+    if (forceLabelsHidden) setLabelsVisible(false);
+    else setLabelsVisible(true);
   }, [forceLabelsHidden]);
 
-  const effectiveLabelsVisible = forceLabelsHidden ? false : labelsVisible;
+  useEffect(() => {
+    hostRef.current?.toggleLabels(labelsSuppressed ? false : labelsVisible);
+  }, [labelsSuppressed, labelsVisible]);
+
+  useEffect(() => {
+    setQuizResult(null);
+    setQuizAttempts(0);
+    quizAttemptsRef.current = 0;
+    sendQuizHighlights(hostRef.current, []);
+  }, [currentQuizQuestionId, quizModeActive]);
+
+  const effectiveLabelsVisible = labelsSuppressed ? false : labelsVisible;
   const is3D = kind === 'three-cad';
   const is2D = kind === 'layered-svg' || kind === 'step-diagram';
   const darkChrome = is3D && (expanded || backdrop === 'dark');
@@ -213,10 +391,28 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   const handleZoomReset = (): void => setSvgZoom(1);
 
   const handleToggleLabels = (): void => {
-    if (forceLabelsHidden) return;
-    const next = !labelsVisible;
-    setLabelsVisible(next);
-    hostRef.current?.toggleLabels(next);
+    if (labelsSuppressed) return;
+    setLabelsVisible((visible) => !visible);
+  };
+
+  const handleToggleQuiz = (): void => {
+    if (quizForced) return;
+    setQuizActive((active) => !active);
+    setQuizIndex(0);
+    setQuizResult(null);
+    setQuizAttempts(0);
+    quizAttemptsRef.current = 0;
+  };
+
+  const handleNextQuizQuestion = (): void => {
+    if (quizForced || autoQuizDeck.length === 0) return;
+    setQuizIndex((index) => (index + 1) % autoQuizDeck.length);
+  };
+
+  const handleScrubTelemetry = (clientX: number, rect: DOMRect): void => {
+    const ratio = (clientX - rect.left) / Math.max(1, rect.width);
+    const phase = Math.max(0, Math.min(0.9999, ratio));
+    handleAnimPhaseChange(phase);
   };
 
   const handleExplodeChange = (val: number): void => {
@@ -410,7 +606,7 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
 
               <button
                 type="button"
-                disabled={forceLabelsHidden}
+                disabled={labelsSuppressed}
                 aria-pressed={!effectiveLabelsVisible}
                 onClick={handleToggleLabels}
                 className="inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-1 text-[10px] font-medium text-[#1D1D1F] hover:bg-black/[0.03] disabled:opacity-70 cursor-pointer"
@@ -423,9 +619,11 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
                 <span>
                   {forceLabelsHidden
                     ? 'Labels Stripped (Defense)'
-                    : effectiveLabelsVisible
-                      ? 'Strip Labels (Self-Test)'
-                      : 'Restore Labels (Self-Test)'}
+                    : quizModeActive
+                      ? 'Labels Hidden (Quiz)'
+                      : effectiveLabelsVisible
+                        ? 'Strip Labels (Self-Test)'
+                        : 'Restore Labels (Self-Test)'}
                 </span>
               </button>
 
@@ -761,10 +959,49 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
               </button>
             )}
 
+            {/* Left-Side Synced Telemetry Drawer Toggle */}
+            {is3D && telemetry && (
+              <button
+                type="button"
+                aria-pressed={telemetryOpen}
+                onClick={() => setTelemetryOpen((open) => !open)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                  telemetryOpen
+                    ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                    : darkChrome
+                      ? 'border-white/12 bg-white/[0.05] text-slate-200 hover:bg-white/10'
+                      : 'border-black/[0.1] bg-white text-[#1D1D1F] hover:bg-black/[0.03]'
+                }`}
+              >
+                <PanelLeft className="h-3 w-3" />
+                <span>Telemetry</span>
+              </button>
+            )}
+
+            {/* 3D "Point to the Part" Interactive Quiz Toggle */}
+            {is3D && (
+              <button
+                type="button"
+                aria-pressed={quizModeActive}
+                disabled={quizForced}
+                onClick={handleToggleQuiz}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-80 ${
+                  quizModeActive
+                    ? 'border-sky-400/50 bg-sky-500/20 text-sky-100'
+                    : darkChrome
+                      ? 'border-white/12 bg-white/[0.05] text-slate-200 hover:bg-white/10'
+                      : 'border-black/[0.1] bg-white text-[#1D1D1F] hover:bg-black/[0.03]'
+                }`}
+              >
+                <Scan className="h-3 w-3" />
+                <span>Point Quiz</span>
+              </button>
+            )}
+
             {/* Strip Labels (Self-Test / Presentation Defense) */}
             <button
               type="button"
-              disabled={forceLabelsHidden}
+              disabled={labelsSuppressed}
               aria-pressed={!effectiveLabelsVisible}
               onClick={handleToggleLabels}
               className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-70 ${
@@ -781,8 +1018,10 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
                 <Eye className="h-3 w-3" />
               )}
               <span>
-                {forceLabelsHidden
-                  ? 'Labels Stripped (Defense)'
+                {labelsSuppressed
+                  ? forceLabelsHidden
+                    ? 'Labels Stripped (Defense)'
+                    : 'Labels Hidden (Quiz)'
                   : effectiveLabelsVisible
                     ? 'Strip Labels (Self-Test)'
                     : 'Restore Labels (Self-Test)'}
@@ -835,14 +1074,221 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
         </div>
         )}
 
-        {/* Main Viewport + Optional Expanded Parts Inspector Drawer */}
+        {/* Main Viewport: Left Telemetry Drawer | 3D Canvas | Right Structures Drawer */}
         <div
           className={
             expanded
               ? 'flex-1 min-h-0 flex relative'
-              : 'relative w-full'
+              : is3D
+                ? 'relative w-full flex'
+                : 'relative w-full'
           }
         >
+          {/* Collapsible LEFT-side synced telemetry drawer (never collides with right drawer) */}
+          {is3D && telemetry && telemetryOpen && (
+            <aside
+              aria-label="Synced 3D Telemetry"
+              className={`w-64 shrink-0 border-r overflow-y-auto p-3 flex flex-col gap-2.5 ${
+                darkChrome
+                  ? 'border-white/10 bg-[#0D1322]/95 text-slate-100'
+                  : 'border-black/[0.08] bg-[#FBFBFD] text-[#1D1D1F]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold leading-tight truncate">
+                    {telemetry.title}
+                  </div>
+                  <div className="mt-0.5 text-[9px] leading-snug opacity-60">
+                    {telemetry.subtitle}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Collapse telemetry panel"
+                  onClick={() => setTelemetryOpen(false)}
+                  className="rounded-md p-1 opacity-60 hover:opacity-100 hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+
+              <div
+                className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-[10px] tabular-nums ${
+                  darkChrome
+                    ? 'border-white/10 bg-white/[0.03]'
+                    : 'border-black/[0.08] bg-white'
+                }`}
+              >
+                <span className="opacity-70">Sync Phase</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold">{(animPhase * 100).toFixed(0)}%</span>
+                  <button
+                    type="button"
+                    aria-label={animPlaying ? 'Pause animation' : 'Play animation'}
+                    onClick={handleAnimToggle}
+                    className="inline-flex items-center justify-center rounded p-0.5 hover:bg-white/10 cursor-pointer"
+                  >
+                    {animPlaying ? (
+                      <Pause className="h-2.5 w-2.5 text-sky-400" />
+                    ) : (
+                      <Play className="h-2.5 w-2.5 text-sky-400" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {telemetry.phaseLabels.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {telemetry.phaseLabels.map((marker, markerIdx) => (
+                    <button
+                      key={`${marker.label}-${markerIdx}`}
+                      type="button"
+                      title={`Jump to ${marker.label}`}
+                      onClick={() => handleAnimPhaseChange(marker.phase)}
+                      className={`rounded-full border px-1.5 py-0.5 text-[8px] font-medium cursor-pointer transition-colors ${
+                        darkChrome ? 'bg-white/[0.03] hover:bg-white/10' : 'bg-white hover:bg-black/[0.03]'
+                      }`}
+                      style={{
+                        borderColor: `${marker.color ?? '#38bdf8'}55`,
+                        color: marker.color ?? '#38bdf8',
+                      }}
+                    >
+                      {marker.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {telemetrySamples.map(({ channel, points }) => {
+                  const chartW = 220;
+                  const chartH = 54;
+                  const padY = 5;
+                  const range = Math.max(1e-6, channel.max - channel.min);
+                  const yOf = (value: number): number => {
+                    const clamped = Math.max(channel.min, Math.min(channel.max, value));
+                    return chartH - padY - ((clamped - channel.min) / range) * (chartH - 2 * padY);
+                  };
+                  const pathD = points
+                    .map(
+                      (pt, idx) =>
+                        `${idx === 0 ? 'M' : 'L'}${(pt.phase * chartW).toFixed(2)},${yOf(pt.value).toFixed(2)}`,
+                    )
+                    .join(' ');
+                  const liveValue = evaluateTelemetryChannel(channel, animPhase);
+                  const cursorX = Math.max(0, Math.min(chartW, animPhase * chartW));
+                  const markers =
+                    channel.phaseMarkers && channel.phaseMarkers.length > 0
+                      ? channel.phaseMarkers
+                      : telemetry.phaseLabels;
+                  const cursorStroke = darkChrome ? '#E2E8F0' : '#0F172A';
+                  return (
+                    <div
+                      key={channel.id}
+                      className={`rounded-xl border p-2 ${
+                        darkChrome
+                          ? 'border-white/10 bg-white/[0.03]'
+                          : 'border-black/[0.08] bg-white'
+                      }`}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: channel.color }}
+                          />
+                          <span className="text-[10px] font-medium truncate">{channel.label}</span>
+                        </div>
+                        <span
+                          className="text-[10px] font-semibold tabular-nums shrink-0"
+                          style={{ color: channel.color }}
+                        >
+                          {formatTelemetryValue(channel, liveValue)}
+                          <span className="ml-0.5 text-[9px] font-normal opacity-70">
+                            {channel.unit}
+                          </span>
+                        </span>
+                      </div>
+                      <svg
+                        viewBox={`0 0 ${chartW} ${chartH}`}
+                        role="slider"
+                        aria-label={`${channel.label} waveform scrubber`}
+                        aria-valuemin={0}
+                        aria-valuemax={1}
+                        aria-valuenow={Number(animPhase.toFixed(2))}
+                        className="block h-[54px] w-full cursor-ew-resize touch-none select-none"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          handleScrubTelemetry(e.clientX, e.currentTarget.getBoundingClientRect());
+                        }}
+                        onPointerMove={(e) => {
+                          if (e.buttons > 0) {
+                            handleScrubTelemetry(e.clientX, e.currentTarget.getBoundingClientRect());
+                          }
+                        }}
+                      >
+                        <line
+                          x1="0"
+                          y1={yOf(Math.max(channel.min, Math.min(channel.max, 0)))}
+                          x2={chartW}
+                          y2={yOf(Math.max(channel.min, Math.min(channel.max, 0)))}
+                          stroke={cursorStroke}
+                          strokeOpacity="0.12"
+                          strokeWidth="1"
+                        />
+                        {markers.map((marker, markerIdx) => (
+                          <line
+                            key={`${marker.label}-${markerIdx}`}
+                            x1={(marker.phase * chartW).toFixed(1)}
+                            y1="0"
+                            x2={(marker.phase * chartW).toFixed(1)}
+                            y2={chartH}
+                            stroke={marker.color ?? channel.color}
+                            strokeOpacity="0.3"
+                            strokeDasharray="2 2"
+                            strokeWidth="1"
+                          >
+                            <title>{marker.label}</title>
+                          </line>
+                        ))}
+                        <path
+                          d={pathD}
+                          fill="none"
+                          stroke={channel.color}
+                          strokeWidth="1.6"
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                        />
+                        <line
+                          x1={cursorX.toFixed(2)}
+                          y1="0"
+                          x2={cursorX.toFixed(2)}
+                          y2={chartH}
+                          stroke={cursorStroke}
+                          strokeOpacity="0.9"
+                          strokeWidth="1"
+                        />
+                        <circle
+                          cx={cursorX.toFixed(2)}
+                          cy={yOf(liveValue).toFixed(2)}
+                          r="2.6"
+                          fill={channel.color}
+                          stroke={cursorStroke}
+                          strokeWidth="1"
+                        />
+                      </svg>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="text-[9px] leading-snug opacity-55">
+                Click or drag any trace to scrub the 3D animation phase.
+              </p>
+            </aside>
+          )}
+
           <iframe
             ref={iframeRef}
             title={title}
@@ -857,16 +1303,97 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
             }
             className={
               expanded
-                ? `flex-1 w-full h-full border-0 block ${
-                    is2D ? 'bg-transparent' : 'bg-transparent'
-                  }`
-                : `w-full border-0 block ${
-                    is3D
-                      ? 'h-[500px] bg-[#0A0E17]'
-                      : 'h-[340px] bg-transparent'
-                  }`
+                ? 'flex-1 min-w-0 w-full h-full border-0 block bg-transparent'
+                : is3D
+                  ? 'flex-1 min-w-0 h-[500px] border-0 block bg-[#0A0E17]'
+                  : 'w-full h-[340px] border-0 block bg-transparent'
             }
           />
+
+          {/* 3D "Point to the Part" Interactive Quiz Banner */}
+          {is3D && quizModeActive && activeQuizQuestion && (
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center px-3">
+              <div
+                aria-label="3D Point to the Part Quiz"
+                className={`pointer-events-auto w-full max-w-xl rounded-2xl border px-4 py-2.5 shadow-[0_16px_40px_rgba(0,0,0,0.35)] backdrop-blur-md ${
+                  darkChrome
+                    ? 'border-sky-400/30 bg-[#0B1220]/92 text-white'
+                    : 'border-sky-500/25 bg-white/95 text-[#1D1D1F]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                      <Scan className="h-2.5 w-2.5" />
+                      Point Quiz
+                    </span>
+                    {!quizForced && autoQuizDeck.length > 0 && (
+                      <span className="text-[10px] tabular-nums opacity-70">
+                        {quizIndex + 1}/{autoQuizDeck.length}
+                      </span>
+                    )}
+                    <span className="text-[11px] leading-snug">
+                      Point to:{' '}
+                      <strong className="font-semibold">{quizTargetLabel}</strong> — click
+                      directly on the 3D model
+                    </span>
+                  </div>
+                  {!quizForced && autoQuizDeck.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleNextQuizQuestion}
+                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+                        darkChrome
+                          ? 'border-white/15 bg-white/10 text-white hover:bg-white/20'
+                          : 'border-black/10 bg-black/[0.04] text-[#1D1D1F] hover:bg-black/[0.08]'
+                      }`}
+                    >
+                      Next Part
+                    </button>
+                  )}
+                </div>
+                {quizAttempts > 0 && quizResult && (
+                  <div
+                    className={`mt-2 rounded-xl border px-3 py-2 ${
+                      quizResult.isCorrect
+                        ? darkChrome
+                          ? 'border-emerald-400/30 bg-emerald-500/10'
+                          : 'border-emerald-500/30 bg-emerald-50'
+                        : darkChrome
+                          ? 'border-rose-400/30 bg-rose-500/10'
+                          : 'border-rose-500/30 bg-rose-50'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                      <span
+                        className={
+                          quizResult.isCorrect ? 'text-emerald-400' : 'text-rose-400'
+                        }
+                      >
+                        {quizResult.isCorrect ? 'Correct!' : 'Not quite'}
+                      </span>
+                      <span className="font-normal opacity-70">
+                        Attempt {quizAttempts} · FSRS rating {quizResult.suggestedFsrsRating}
+                      </span>
+                      {!quizResult.isCorrect && (
+                        <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300">
+                          Target: {quizTargetLabel}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed opacity-85">
+                      {quizResult.feedback}
+                    </p>
+                  </div>
+                )}
+                {quizAttempts === 0 && activeQuizQuestion.hint && (
+                  <p className="mt-1.5 text-[10px] leading-snug opacity-70">
+                    Hint: {activeQuizQuestion.hint}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Expanded Floating Studio Structure / Parts Inspector Drawer */}
           {is3D && expanded && partsDrawerOpen && parts.length > 0 && (

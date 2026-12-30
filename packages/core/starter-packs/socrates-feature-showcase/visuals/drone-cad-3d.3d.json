@@ -11,8 +11,16 @@
       "label": "Carbon Airframe Core",
       "shape": "box",
       "color": "#334155",
-      "center": [0, 0, 0],
-      "size": [0.75, 0.28, 1.35],
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.75,
+        0.28,
+        1.35
+      ],
       "description": "Primary load-bearing monocoque housing flight controller and payload bay."
     },
     {
@@ -20,8 +28,16 @@
       "label": "6S LiPo Battery (Forward CG)",
       "shape": "box",
       "color": "#f59e0b",
-      "center": [0, -0.02, 0.34],
-      "size": [0.42, 0.18, 0.55],
+      "center": [
+        0,
+        -0.02,
+        0.34
+      ],
+      "size": [
+        0.42,
+        0.18,
+        0.55
+      ],
       "interior": true,
       "description": "Positioned forward of neutral point to guarantee positive static pitch stability."
     },
@@ -30,8 +46,16 @@
       "label": "IMU + Flight Controller",
       "shape": "box",
       "color": "#0ea5e9",
-      "center": [0, 0.12, -0.05],
-      "size": [0.34, 0.08, 0.34],
+      "center": [
+        0,
+        0.12,
+        -0.05
+      ],
+      "size": [
+        0.34,
+        0.08,
+        0.34
+      ],
       "interior": true,
       "description": "Runs 400 Hz discrete PID attitude loop from gyro + accelerometer telemetry."
     },
@@ -40,8 +64,16 @@
       "label": "Left Main Wing",
       "shape": "box",
       "color": "#64748b",
-      "center": [-1.05, 0.04, 0.05],
-      "size": [1.35, 0.08, 0.45],
+      "center": [
+        -1.05,
+        0.04,
+        0.05
+      ],
+      "size": [
+        1.35,
+        0.08,
+        0.45
+      ],
       "description": "Generates lift; houses aileron servo linkage."
     },
     {
@@ -49,8 +81,16 @@
       "label": "Right Main Wing",
       "shape": "box",
       "color": "#64748b",
-      "center": [1.05, 0.04, 0.05],
-      "size": [1.35, 0.08, 0.45],
+      "center": [
+        1.05,
+        0.04,
+        0.05
+      ],
+      "size": [
+        1.35,
+        0.08,
+        0.45
+      ],
       "description": "Symmetric lifting surface with pitot airspeed probe."
     },
     {
@@ -58,9 +98,88 @@
       "label": "Brushless Pusher Motor",
       "shape": "cylinder",
       "color": "#ef4444",
-      "center": [0, 0.02, -0.82],
-      "size": [0.24, 0.24, 0.26],
+      "center": [
+        0,
+        0.02,
+        -0.82
+      ],
+      "size": [
+        0.24,
+        0.24,
+        0.26
+      ],
       "description": "High-efficiency brushless outrunner mounted on rear thrust bulkhead."
+    }
+  ],
+  "telemetryPreset": "drone_wind_gust",
+  "telemetryChannels": [
+    {
+      "id": "wing_g_force",
+      "label": "Wing G-Force",
+      "unit": "G",
+      "color": "#f59e0b",
+      "min": 0.5,
+      "max": 3.5,
+      "waveform": "wing_g_force",
+      "phaseMarkers": [
+        {
+          "phase": 0.16,
+          "label": "Gust Onset",
+          "color": "#f59e0b"
+        },
+        {
+          "phase": 0.43,
+          "label": "Peak 2.8G",
+          "color": "#ef4444"
+        },
+        {
+          "phase": 0.9,
+          "label": "1.0G Trim",
+          "color": "#34d399"
+        }
+      ]
+    },
+    {
+      "id": "wing_lift",
+      "label": "Net Wing Lift",
+      "unit": "N",
+      "color": "#38bdf8",
+      "min": 10,
+      "max": 70,
+      "waveform": "wing_lift_n",
+      "phaseMarkers": [
+        {
+          "phase": 0.05,
+          "label": "Cruise 24N",
+          "color": "#38bdf8"
+        },
+        {
+          "phase": 0.43,
+          "label": "Peak 64N",
+          "color": "#ef4444"
+        }
+      ]
+    },
+    {
+      "id": "pitch_torque",
+      "label": "Pitch Torque (PID)",
+      "unit": "N·m",
+      "color": "#a78bfa",
+      "min": -4,
+      "max": 4,
+      "waveform": "pitch_torque_nm",
+      "phaseMarkers": [
+        {
+          "phase": 0.3,
+          "label": "Nose-Up Gust",
+          "color": "#f59e0b"
+        },
+        {
+          "phase": 0.42,
+          "label": "Elevator Counter-Torque",
+          "color": "#a78bfa"
+        }
+      ]
     }
   ]
 }

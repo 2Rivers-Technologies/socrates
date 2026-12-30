@@ -221,6 +221,10 @@ import type {
   let highlightedPartId: string | null = null;
   let highlightColor = '#38bdf8';
   let highlightPulse = false;
+  /** Multi-part quiz highlights (clicked red + target amber on misses, both green on hits). */
+  const quizHighlights = new Map<string, { color: string; pulse: boolean }>();
+  let lastPhaseBroadcastMs = 0;
+  const PHASE_BROADCAST_INTERVAL_MS = 50;
 
   // Track which materials are naturally self-emissive (LEDs, combustion plasma, spark orbs)
   // so hover highlighting never overwrites their natural emissive glow!
@@ -503,6 +507,16 @@ import type {
     flyCameraTo(center.clone().addScaledVector(dir, dist), center);
   }
 
+  function broadcastAnimPhase(nowMs: number, force = false): void {
+    if (!force && nowMs - lastPhaseBroadcastMs < PHASE_BROADCAST_INTERVAL_MS) return;
+    lastPhaseBroadcastMs = nowMs;
+    send({
+      type: 'viz.stateChanged',
+      animationPhase: animPhase,
+      animPhase,
+    });
+  }
+
   function selectPart(partId: string | null, shouldFocus = false): void {
     selectedPartId = partId;
     highlightedPartId = partId;
@@ -510,6 +524,8 @@ import type {
     if (partId && currentBuilt) {
       const part = currentBuilt.parts.find((p) => p.id === partId);
       if (part) {
+        // Always emit viz.partClick regardless of labelsVisible so label-stripped
+        // 3d_point_identify quizzes (raycast directly on the canvas) work offline.
         send({
           type: 'viz.partClick',
           partId: part.id,
@@ -562,6 +578,7 @@ import type {
     hoveredPartId = null;
     isolatedPartId = null;
     highlightedPartId = null;
+    quizHighlights.clear();
     refreshInspectorCard();
     clearPins();
   }
@@ -759,6 +776,7 @@ import type {
       labelsVisible,
       slicePosition: sliceState.position,
       animationPhase: animPhase,
+      animPhase,
       renderMode,
       backdrop: backdropTheme,
     });
@@ -940,7 +958,20 @@ import type {
       case 'viz.setAnimationPhase':
         animPhase = typeof message.phase === 'number' ? message.phase : animPhase;
         animPlaying = typeof message.playing === 'boolean' ? message.playing : animPlaying;
-        send({ type: 'viz.stateChanged', animationPhase: animPhase });
+        broadcastAnimPhase(performance.now(), true);
+        break;
+      case 'viz.quizHighlightParts':
+        quizHighlights.clear();
+        if (Array.isArray(message.parts)) {
+          for (const entry of message.parts) {
+            if (entry && typeof entry.partId === 'string' && entry.partId) {
+              quizHighlights.set(entry.partId, {
+                color: typeof entry.color === 'string' ? entry.color : '#38bdf8',
+                pulse: Boolean(entry.pulse),
+              });
+            }
+          }
+        }
         break;
       case 'viz.focusCamera':
         handleCameraPreset(
@@ -1214,6 +1245,8 @@ import type {
     if (animPlaying && currentBuilt && currentBuilt.animationKind !== 'none') {
       const speed = currentBuilt.animationKind === 'engine_cycle' ? 0.42 : 0.92;
       animPhase = (animPhase + dt * speed) % 1;
+      // Throttle-emit ~20 Hz so the host left-side telemetry cursor stays locked to the 3D loop.
+      broadcastAnimPhase(now);
     }
 
     explodeFactor += (targetExplodeFactor - explodeFactor) * Math.min(1, dt * 10);
@@ -1271,7 +1304,8 @@ import type {
           }
         }
 
-        // Clean per-part hover/selection glow (strictly isolated to each part's cloned materials!)
+        // Clean per-part hover/selection/quiz glow (strictly isolated to each part's cloned materials!)
+        const quizHl = quizHighlights.get(part.id);
         const isHl = highlightedPartId === part.id || selectedPartId === part.id;
         const isHover = hoveredPartId === part.id;
         for (const mesh of part.meshes) {
@@ -1287,7 +1321,12 @@ import type {
             ) {
               continue;
             }
-            if (isHl) {
+            if (quizHl) {
+              mat.emissive.set(quizHl.color);
+              mat.emissiveIntensity = quizHl.pulse
+                ? 0.34 + 0.16 * Math.sin(elapsed * 5.2)
+                : 0.44;
+            } else if (isHl) {
               mat.emissive.set(highlightColor);
               mat.emissiveIntensity = highlightPulse
                 ? 0.28 + 0.16 * Math.sin(elapsed * 5.2)

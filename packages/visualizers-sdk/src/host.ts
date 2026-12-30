@@ -9,6 +9,10 @@
 import type { VisualizerHostToPlugin, VisualizerPluginToHost } from '@socrates/contracts';
 import { generateCspNonce, IFRAME_SANDBOX_ATTR } from './nonce-csp.js';
 import { CODE_LAB_PLUGIN_ID, createCodeLabSrcdoc } from './plugins/code-lab.js';
+import {
+  createInteractiveSchemaSrcdoc,
+  INTERACTIVE_SCHEMA_PLUGIN_ID,
+} from './plugins/interactive-schema.js';
 import { createLayeredSvgSrcdoc, LAYERED_SVG_PLUGIN_ID } from './plugins/layered-svg.js';
 import { createStepDiagramSrcdoc, STEP_DIAGRAM_PLUGIN_ID } from './plugins/step-diagram.js';
 import { createThreeCadSrcdoc, THREE_CAD_PLUGIN_ID } from './plugins/three-cad-viewer.js';
@@ -17,7 +21,8 @@ export type VisualizerPluginId =
   | typeof LAYERED_SVG_PLUGIN_ID
   | typeof STEP_DIAGRAM_PLUGIN_ID
   | typeof THREE_CAD_PLUGIN_ID
-  | typeof CODE_LAB_PLUGIN_ID;
+  | typeof CODE_LAB_PLUGIN_ID
+  | typeof INTERACTIVE_SCHEMA_PLUGIN_ID;
 
 export type VisualizerTheme = 'light' | 'dark';
 
@@ -75,7 +80,8 @@ export class VisualizerHostController {
     if (
       this.plugin === STEP_DIAGRAM_PLUGIN_ID ||
       this.plugin === THREE_CAD_PLUGIN_ID ||
-      this.plugin === CODE_LAB_PLUGIN_ID
+      this.plugin === CODE_LAB_PLUGIN_ID ||
+      this.plugin === INTERACTIVE_SCHEMA_PLUGIN_ID
     ) {
       return 'application/json';
     }
@@ -94,6 +100,9 @@ export class VisualizerHostController {
     }
     if (this.plugin === CODE_LAB_PLUGIN_ID) {
       return createCodeLabSrcdoc(nonce, this.theme);
+    }
+    if (this.plugin === INTERACTIVE_SCHEMA_PLUGIN_ID) {
+      return createInteractiveSchemaSrcdoc(nonce, this.theme);
     }
     throw new Error(`Unknown visualizer plugin: ${String(this.plugin)}`);
   }

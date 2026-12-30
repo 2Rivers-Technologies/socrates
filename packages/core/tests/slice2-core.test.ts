@@ -480,25 +480,25 @@ describe('Slice 2 — FSRS + Exam Horizon + LHTL + Stale Overwrite Guard', () =>
       expect(queue.totalDue).toBe(1);
       expect(queue.cards[0]!.cardId).toBe(cardId);
 
-      // Same-day review (2h < 12h): Good rating holds mastery at 3 (sleepGateHeld)
+      // Same-day review (2h): #19 removed the 12h sleep gate, so Good promotes 3 -> 4 immediately
       const sameDayRes = await submitFsrsReview(wq, {
         cardId,
         rating: 3,
         wasCorrect: true,
         now,
       });
-      expect(sameDayRes.sleepGateHeld).toBe(true);
+      expect(sameDayRes.sleepGateHeld).toBe(false);
       expect(sameDayRes.knowledgeCollapseProtected).toBe(false);
 
-      const masteryAfterHold = wq.read(
+      const masteryAfterSameDay = wq.read(
         (db) =>
           (db.prepare('SELECT mastery_level FROM concepts WHERE id = ?').get(conceptId) as {
             mastery_level: number;
           }).mastery_level,
       );
-      expect(masteryAfterHold).toBe(3);
+      expect(masteryAfterSameDay).toBe(4);
 
-      // >= 12h later: Good rating promotes 3 -> 4
+      // Next spaced review: Good promotes 4 -> 5 without any sleep-gate hold
       const nextDay = new Date(now.getTime() + 14 * 3_600_000);
       const nextDayRes = await submitFsrsReview(wq, {
         cardId,
@@ -508,15 +508,15 @@ describe('Slice 2 — FSRS + Exam Horizon + LHTL + Stale Overwrite Guard', () =>
       });
       expect(nextDayRes.sleepGateHeld).toBe(false);
 
-      const masteryAfterSleep = wq.read(
+      const masteryAfterNextDay = wq.read(
         (db) =>
           (db.prepare('SELECT mastery_level FROM concepts WHERE id = ?').get(conceptId) as {
             mastery_level: number;
           }).mastery_level,
       );
-      expect(masteryAfterSleep).toBe(4);
+      expect(masteryAfterNextDay).toBe(5);
 
-      // Lapse (Again) at mastery 4 -> Knowledge-Collapse Protection drops by at most 1 (to 3, never 0)
+      // Lapse (Again) at mastery 5 -> Knowledge-Collapse Protection drops by at most 1 (to 4, never 0)
       const lapseDay = new Date(nextDay.getTime() + 24 * 3_600_000);
       const lapseRes = await submitFsrsReview(wq, {
         cardId,
@@ -532,7 +532,7 @@ describe('Slice 2 — FSRS + Exam Horizon + LHTL + Stale Overwrite Guard', () =>
             mastery_level: number;
           }).mastery_level,
       );
-      expect(masteryAfterLapse).toBe(3);
+      expect(masteryAfterLapse).toBe(4);
 
       // Carbon #9: Stale proposal created before last_tested_at is skipped
       const staleRes = await applyStagedMasteryProposal(wq, {

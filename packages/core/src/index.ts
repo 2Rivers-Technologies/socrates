@@ -75,17 +75,63 @@ export {
 
 export {
   applyStagedMasteryProposal,
+  buildElaboratedRetrievalPrompt,
   computeExamHorizonPriority,
+  deleteLessonVisualOverlay,
+  evaluateDailyReviewLoadWarning,
+  evaluateDelayedExamAdaptation,
+  generateSpecificSessionPraise,
+  getCalibrationSummary,
+  getDelayedUnassistedAccuracy,
   getDueReviewQueue,
+  getWeeklyMilestoneProgress,
+  listLessonVisualOverlays,
+  recordDelayedJol,
+  saveLessonVisualOverlay,
+  selectDelayedExamQuestions,
+  setCourseDailyReviewTarget,
   submitFsrsReview,
+  upsertWeeklyMilestone,
   type ApplyStagedMasteryResult,
+  type BuildElaboratedRetrievalPromptInput,
+  type CalibrationSummary,
   type CardPriorityInput,
+  type DelayedAccuracyBucket,
+  type DelayedExamQuestionItem,
+  type DelayedExamTier,
+  type DelayedUnassistedAccuracy,
+  type ElaboratedRetrievalPrompt,
+  type EvaluateDelayedExamAdaptationInput,
+  type EvaluateDelayedExamAdaptationResult,
   type ExamTargetInput,
   type GetDueQueueOptions,
+  type GetWeeklyMilestoneProgressOptions,
+  type LessonVisualKind,
+  type LessonVisualLayoutAlign,
+  type LessonVisualOverlayRecord,
+  type ListLessonVisualOverlaysOptions,
+  type RecordDelayedJolInput,
+  type RecordDelayedJolResult,
+  type ReviewLoadWarning,
+  type SaveLessonVisualOverlayInput,
+  type SelectDelayedExamQuestionsOptions,
+  type SelectDelayedExamQuestionsResult,
+  type SpecificSessionPraiseResult,
   type StagedMasteryProposal,
   type SubmitFsrsReviewInput,
   type SubmitFsrsReviewResult,
+  type UpsertWeeklyMilestoneInput,
+  type WeeklyMilestoneProgress,
+  type WeeklyMilestoneRecord,
 } from './fsrs/scheduler.js';
+
+export * from './graph/kg-reinforcement.js';
+export * from './dkt/index.js';
+export * from './authoring/ttm-builder.js';
+export * from './importers/syllabus-importer.js';
+export * from './files/course-files.js';
+export * from './analytics/learning-patterns.js';
+export * from './analytics/cognitive-profile.js';
 
 export {
   containsEllipsisConcatenation,

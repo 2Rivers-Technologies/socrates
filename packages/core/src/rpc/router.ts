@@ -38,16 +38,37 @@ import {
   type KnownConceptForExtraction,
 } from '@socrates/pedagogy';
 import {
+  auditTutorTurnForSycophancy,
+  buildPhaseAwareTutorPrompt,
   LiveDuplexManager,
   LiveSessionInactiveError,
   LiveSessionNotFoundError,
   ProviderRouter,
   resolveRoleSlots,
+  resolveTutorPhase,
+  shouldSampleTurnForAudit,
   SpendBudgetGate,
   SttManager,
   type RoleSlotOverride,
 } from '@socrates/providers';
 import { z } from 'zod';
+import {
+  computeAdaptiveLearningProfile,
+  deleteCognitiveProfile,
+  loadCognitiveProfile,
+  parsePsychiatricIqReport,
+  saveCognitiveProfile,
+} from '../analytics/cognitive-profile.js';
+import {
+  analyzeLearningPatterns,
+  buildLearnerProfileSummary,
+  exportLearnerProfileSummary,
+} from '../analytics/learning-patterns.js';
+import {
+  compileTtmCourseDraft,
+  publishTtmCourseDraftToDirectory,
+  type TtmCourseDraft,
+} from '../authoring/ttm-builder.js';
 import { runCloudBackup } from '../backup/backup-service.js';
 import { PaperBridgeError, PaperBridgeService } from '../camera/paper-bridge.js';
 import { exportCoursePackage } from '../courses/exporter.js';
@@ -69,10 +90,35 @@ import {
 } from '../db/demo-seeder.js';
 import type { SingleWriterQueue } from '../db/writer-queue.js';
 import {
+  getCrossConceptRecommendations,
+  predictVerticalMastery,
+  trainVerticalDkt,
+} from '../dkt/index.js';
+import {
+  addCourseFile,
+  CourseFilesError,
+  deleteCourseFile,
+  indexCourseFileIntoSources,
+  listCourseFiles,
+} from '../files/course-files.js';
+import {
   applyStagedMasteryProposal,
+  deleteLessonVisualOverlay,
+  generateSpecificSessionPraise,
+  getDelayedUnassistedAccuracy,
   getDueReviewQueue,
+  getWeeklyMilestoneProgress,
+  listLessonVisualOverlays,
+  saveLessonVisualOverlay,
+  selectDelayedExamQuestions,
   submitFsrsReview,
+  upsertWeeklyMilestone,
 } from '../fsrs/scheduler.js';
+import {
+  buildMaintenanceExamQueue,
+  getCompletedCoursesStatus,
+  markCourseCompleted,
+} from '../graph/kg-reinforcement.js';
 import {
   gradeLearnerTurnDeterministically,
   type NeuroSymbolicGradeResult,
@@ -80,6 +126,13 @@ import {
 import { importAnkiDeck } from '../importers/anki-importer.js';
 import { importMirJsonl } from '../importers/mir-jsonl-importer.js';
 import { calibratePdfEdition } from '../importers/pdf-calibrator.js';
+import {
+  buildSyllabusConversionPrompt,
+  importSyllabusIntoCourse,
+  parseStandardSyllabusCsv,
+  SYLLABUS_CSV_HEADERS,
+  SYLLABUS_CSV_TEMPLATE,
+} from '../importers/syllabus-importer.js';
 import { LocalMcpServer } from '../mcp/mcp-server.js';
 import { CourseRegistryService, RegistryError } from '../registry/course-registry.js';
 import { NativeShellService, ShellServiceError } from '../shell/pty-service.js';
@@ -116,6 +169,7 @@ interface ActiveStudySession {
   courseId: string | null;
   conceptId: string;
   conceptTitle: string;
+  masteryLevel: number;
   propositionId: string | null;
   propositionStatement: string;
   propositionCorrection: string | null;
@@ -306,7 +360,8 @@ export class CoreRpcRouter {
         err instanceof PrivacyBoundaryViolationError ||
         err instanceof ShellServiceError ||
         err instanceof PaperBridgeError ||
-        err instanceof RegistryError
+        err instanceof RegistryError ||
+        err instanceof CourseFilesError
       ) {
         return {
           id,
@@ -854,6 +909,322 @@ export class CoreRpcRouter {
           this.#deps.dataDir,
         );
       }
+
+      // --- M3.5 Wave 2 ---
+      case 'milestones.getProgress': {
+        const { courseId } = params as { courseId?: string };
+        return this.#deps.writerQueue.read((db) =>
+          getWeeklyMilestoneProgress(db, { courseId }),
+        );
+      }
+
+      case 'milestones.upsert': {
+        const input = params as z.infer<(typeof CoreRpcSchemas)['milestones.upsert']['params']>;
+        return upsertWeeklyMilestone(this.#deps.writerQueue, input);
+      }
+
+      case 'study.getSessionPraise': {
+        const { sessionId } = params as { sessionId: string };
+        return this.#deps.writerQueue.read((db) => generateSpecificSessionPraise(db, sessionId));
+      }
+
+      case 'fsrs.getDelayedExamQueue': {
+        const input = params as { courseId?: string; conceptIds?: string[]; limit?: number };
+        return this.#deps.writerQueue.read((db) => {
+          const courseId =
+            input.courseId ??
+            (db.prepare('SELECT id FROM courses ORDER BY installed_at ASC LIMIT 1').get() as
+              | { id: string }
+              | undefined)?.id;
+          if (!courseId) {
+            return {
+              items: [],
+              highestTier: 'standard' as const,
+              unassistedRequired: false,
+            };
+          }
+          const res = selectDelayedExamQuestions(db, {
+            courseId,
+            conceptIds: input.conceptIds,
+          });
+          const items =
+            input.limit !== undefined ? res.questions.slice(0, input.limit) : res.questions;
+          return {
+            items,
+            highestTier: res.tier,
+            unassistedRequired: !res.hintsAllowed,
+          };
+        });
+      }
+
+      case 'fsrs.getDelayedAccuracy': {
+        const { courseId } = params as { courseId?: string };
+        return this.#deps.writerQueue.read((db) => getDelayedUnassistedAccuracy(db, courseId));
+      }
+
+      case 'courses.markCompleted': {
+        const { courseId, completed } = params as { courseId: string; completed: boolean };
+        return markCourseCompleted(this.#deps.writerQueue, courseId, completed);
+      }
+
+      case 'courses.getCompletedStatus': {
+        const { fadingThreshold } = params as { fadingThreshold?: number };
+        return this.#deps.writerQueue.read((db) =>
+          getCompletedCoursesStatus(db, { fadingThreshold }),
+        );
+      }
+
+      case 'courses.getMaintenanceExam': {
+        const { courseId, limit, fadingThreshold } = params as {
+          courseId: string;
+          limit?: number;
+          fadingThreshold?: number;
+        };
+        return this.#deps.writerQueue.read((db) => ({
+          courseId,
+          items: buildMaintenanceExamQueue(db, { courseId, limit, fadingThreshold }),
+        }));
+      }
+
+      case 'courses.setQuestionFormat': {
+        const { courseId, defaultQuestionFormat } = params as {
+          courseId: string;
+          defaultQuestionFormat: 'mcq_primary' | 'mixed';
+        };
+        return this.#deps.writerQueue.writeTransaction((db) => {
+          const res = db
+            .prepare('UPDATE courses SET default_question_format = ?, updated_at = ? WHERE id = ?')
+            .run(defaultQuestionFormat, new Date().toISOString(), courseId);
+          if (res.changes === 0) {
+            throw new CourseNotFoundError(courseId);
+          }
+          return { courseId, defaultQuestionFormat };
+        });
+      }
+
+      case 'dkt.trainVertical': {
+        const input = params as z.infer<(typeof CoreRpcSchemas)['dkt.trainVertical']['params']>;
+        return this.#deps.writerQueue.read((db) =>
+          trainVerticalDkt(db, this.#deps.writerQueue, input),
+        );
+      }
+
+      case 'dkt.predictVertical': {
+        const { vertical } = params as { vertical: string };
+        return this.#deps.writerQueue.read((db) => predictVerticalMastery(db, { vertical }));
+      }
+
+      case 'dkt.getRecommendations': {
+        const { vertical, limit } = params as { vertical: string; limit?: number };
+        return this.#deps.writerQueue.read((db) =>
+          getCrossConceptRecommendations(db, { vertical, limit }),
+        );
+      }
+
+      case 'authoring.compileDraft': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['authoring.compileDraft']['params']
+        >;
+        const settings = this.#deps.settingsStore.read();
+        const roleSlots = resolveRoleSlots(
+          settings.slotOverrides as Partial<Record<ProviderRoleSlot, RoleSlotOverride>>,
+        );
+        const builderSlot = roleSlots.find((r) => r.slot === 'course_builder')!;
+        const useRouter = !settings.offlineMode && this.#deps.secretsStore.getStatus().hasAnyKey;
+
+        const patterns = this.#deps.writerQueue.read((db) => analyzeLearningPatterns(db));
+        const cogProfile = loadCognitiveProfile(this.#deps.dataDir);
+        const adaptive = computeAdaptiveLearningProfile({
+          cognitiveProfile: cogProfile,
+          patterns,
+        });
+        const learnerSummary = buildLearnerProfileSummary(patterns, adaptive);
+
+        return compileTtmCourseDraft({
+          ...input,
+          learnerProfileSummary: {
+            maxNovelElementsPerChunk: learnerSummary.recommendedChunkSize,
+            entryModalityRamp: learnerSummary.preferredEntryModality,
+            weakModalities: learnerSummary.weakModalities,
+          },
+          router: useRouter ? this.#providerRouter : undefined,
+          primaryModel: useRouter
+            ? {
+                providerId: builderSlot.providerId,
+                modelId: builderSlot.modelId,
+                displayName: builderSlot.displayName,
+                burnTier: builderSlot.burnTier,
+              }
+            : undefined,
+        });
+      }
+
+      case 'authoring.publishDraft': {
+        const { draft } = params as { draft: Record<string, unknown> };
+        const typedDraft = draft as unknown as TtmCourseDraft;
+        const safeSlug = String(typedDraft.courseSlug || 'custom-course').replace(
+          /[^a-z0-9-]/gi,
+          '-',
+        );
+        const targetDir = path.join(this.#deps.dataDir, 'courses', safeSlug);
+        publishTtmCourseDraftToDirectory(typedDraft, targetDir);
+        const installed = await installCoursePackage(
+          this.#deps.writerQueue,
+          this.#deps.dataDir,
+          targetDir,
+        );
+        return {
+          courseId: installed.courseId,
+          slug: installed.slug,
+          contentVersion: installed.contentVersion,
+          installedPath: targetDir,
+          importedLessons: installed.importedLessons,
+          importedConcepts: installed.importedConcepts,
+          importedQuestions: installed.importedQuestions,
+        };
+      }
+
+      case 'syllabus.getPromptAndTemplate': {
+        const input = params as {
+          courseTitle?: string;
+          examDate?: string;
+          extraContext?: string;
+        };
+        return {
+          headers: [...SYLLABUS_CSV_HEADERS],
+          csvTemplate: SYLLABUS_CSV_TEMPLATE,
+          copyablePrompt: buildSyllabusConversionPrompt(input),
+        };
+      }
+
+      case 'syllabus.parseCsv': {
+        const { csvText } = params as { csvText: string };
+        return parseStandardSyllabusCsv(csvText);
+      }
+
+      case 'syllabus.importToCourse': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['syllabus.importToCourse']['params']
+        >;
+        return importSyllabusIntoCourse(this.#deps.writerQueue, input);
+      }
+
+      case 'overlays.list': {
+        const { courseId, lessonId } = params as { courseId: string; lessonId: string };
+        return this.#deps.writerQueue.read((db) => ({
+          overlays: listLessonVisualOverlays(db, { courseId, lessonId }),
+        }));
+      }
+
+      case 'overlays.saveConfirmed': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['overlays.saveConfirmed']['params']
+        >;
+        return saveLessonVisualOverlay(this.#deps.writerQueue, input);
+      }
+
+      case 'overlays.delete': {
+        const { overlayId } = params as { overlayId: string };
+        return deleteLessonVisualOverlay(this.#deps.writerQueue, overlayId);
+      }
+
+      case 'courseFiles.list': {
+        const { courseId } = params as { courseId: string };
+        return this.#deps.writerQueue.read((db) => ({
+          files: listCourseFiles(this.#deps.dataDir, courseId, db),
+        }));
+      }
+
+      case 'courseFiles.add': {
+        const { courseId, fileName, contentBase64, subfolder } = params as {
+          courseId: string;
+          fileName: string;
+          contentBase64: string;
+          subfolder?: string;
+        };
+        return addCourseFile(this.#deps.dataDir, {
+          courseId,
+          fileName,
+          content: Buffer.from(contentBase64, 'base64'),
+          subfolder,
+        });
+      }
+
+      case 'courseFiles.delete': {
+        const { courseId, relativePath } = params as { courseId: string; relativePath: string };
+        return deleteCourseFile(this.#deps.dataDir, courseId, relativePath);
+      }
+
+      case 'courseFiles.indexToSource': {
+        const input = params as z.infer<
+          (typeof CoreRpcSchemas)['courseFiles.indexToSource']['params']
+        >;
+        const res = await indexCourseFileIntoSources(
+          this.#deps.writerQueue,
+          this.#deps.dataDir,
+          input,
+        );
+        return {
+          sourceId: res.sourceId,
+          sha256: res.sha256,
+          kind: res.kind,
+          title: res.title,
+          uriOrPath: res.uriOrPath,
+          relativePath: res.relativePath,
+          alreadyIndexed: res.alreadyIndexed,
+          excerpt: res.excerpt,
+        };
+      }
+
+      case 'analytics.getLearningPatterns': {
+        const { courseId } = params as { courseId?: string };
+        return this.#deps.writerQueue.read((db) => analyzeLearningPatterns(db, { courseId }));
+      }
+
+      case 'analytics.exportLearnerSummary': {
+        const { courseId } = params as { courseId?: string };
+        const patterns = this.#deps.writerQueue.read((db) =>
+          analyzeLearningPatterns(db, { courseId }),
+        );
+        const cog = loadCognitiveProfile(this.#deps.dataDir);
+        const adaptive = computeAdaptiveLearningProfile({
+          cognitiveProfile: cog,
+          patterns,
+        });
+        const summary = buildLearnerProfileSummary(patterns, adaptive);
+        const { path: outPath } = exportLearnerProfileSummary(this.#deps.dataDir, summary);
+        return { summary, path: outPath };
+      }
+
+      case 'cognitive.getProfile': {
+        const profile = loadCognitiveProfile(this.#deps.dataDir);
+        const patterns = this.#deps.writerQueue.read((db) => analyzeLearningPatterns(db));
+        const adaptive = computeAdaptiveLearningProfile({
+          cognitiveProfile: profile,
+          patterns,
+        });
+        return { profile, adaptive };
+      }
+
+      case 'cognitive.importIqReport': {
+        const { rawText, structured } = params as {
+          rawText?: string;
+          structured?: Record<string, unknown>;
+        };
+        const source = structured ?? rawText ?? '';
+        const profile = parsePsychiatricIqReport(source);
+        const { path: outPath } = saveCognitiveProfile(this.#deps.dataDir, profile);
+        const patterns = this.#deps.writerQueue.read((db) => analyzeLearningPatterns(db));
+        const adaptive = computeAdaptiveLearningProfile({
+          cognitiveProfile: profile,
+          patterns,
+        });
+        return { profile, adaptive, path: outPath };
+      }
+
+      case 'cognitive.deleteProfile': {
+        return deleteCognitiveProfile(this.#deps.dataDir);
+      }
     }
   }
 
@@ -996,6 +1367,7 @@ export class CoreRpcRouter {
       courseId: input.courseId ?? null,
       conceptId: target.concept.id,
       conceptTitle: target.concept.title,
+      masteryLevel: target.concept.mastery_level,
       propositionId: target.proposition?.id ?? null,
       propositionStatement: target.proposition?.statement ?? target.concept.title,
       propositionCorrection: target.proposition?.correction ?? null,
@@ -1038,6 +1410,14 @@ export class CoreRpcRouter {
         : `Explain **${target.concept.title}** in your own words — what is the primary relationship or rule you would rely on?`;
 
     if (!settings.offlineMode && this.#deps.secretsStore.getStatus().hasAnyKey) {
+      const tutorPhase = resolveTutorPhase({
+        masteryLevel: target.concept.mastery_level,
+        mode: input.mode,
+      });
+      const phasePrompt = buildPhaseAwareTutorPrompt(
+        tutorSlot.customSystemPrompt ?? tutorSlot.defaultSystemPrompt,
+        tutorPhase,
+      );
       const aiRes = await this.#providerRouter.completeText({
         slot: 'tutor_reasoning',
         primaryModel: {
@@ -1046,7 +1426,7 @@ export class CoreRpcRouter {
           displayName: tutorSlot.displayName,
           burnTier: tutorSlot.burnTier,
         },
-        systemPrompt: tutorSlot.customSystemPrompt ?? tutorSlot.defaultSystemPrompt,
+        systemPrompt: phasePrompt,
         messages: [
           {
             role: 'user',
@@ -1148,15 +1528,25 @@ export class CoreRpcRouter {
               `- Missing elements: ${precheck.missingElements.join('; ') || 'none'}`,
             ].join('\n');
 
+        const tutorPhase = resolveTutorPhase({
+          masteryLevel: session.masteryLevel,
+          mode: session.mode,
+        });
+        const phaseSystemPrompt = buildPhaseAwareTutorPrompt(
+          tutorSlot.customSystemPrompt ?? tutorSlot.defaultSystemPrompt,
+          tutorPhase,
+        );
+        const primaryModelRef = {
+          providerId: tutorSlot.providerId,
+          modelId: tutorSlot.modelId,
+          displayName: tutorSlot.displayName,
+          burnTier: tutorSlot.burnTier,
+        };
+
         const graded = await this.#providerRouter.completeStructured({
           slot: 'tutor_reasoning',
-          primaryModel: {
-            providerId: tutorSlot.providerId,
-            modelId: tutorSlot.modelId,
-            displayName: tutorSlot.displayName,
-            burnTier: tutorSlot.burnTier,
-          },
-          systemPrompt: tutorSlot.customSystemPrompt ?? tutorSlot.defaultSystemPrompt,
+          primaryModel: primaryModelRef,
+          systemPrompt: phaseSystemPrompt,
           schema: StructuredStudyGradeSchema,
           messages: [
             {
@@ -1175,6 +1565,58 @@ export class CoreRpcRouter {
           isCorrect = verdict === 'pass';
           aiFeedback = graded.data.feedbackMd;
           aiNextQuestion = graded.data.nextQuestion;
+
+          // #12 Cross-Model Equal/Higher-Tier Sycophancy Audit (sampled or on ground-truth disagreement)
+          const shouldAudit = shouldSampleTurnForAudit({
+            turnIndex: session.turnCount,
+            deterministicGraderDisagreed:
+              precheck.verifiedDeterministically && precheck.verdict !== graded.data.verdict,
+            tutorAgreedWithUser: graded.data.verdict === 'pass',
+            priorMissOnConcept:
+              (session.alvar?.getConsecutiveMisses() ??
+                session.socratic?.consecutiveMisses ??
+                0) > 0,
+          });
+          if (shouldAudit) {
+            try {
+              const audit = await auditTutorTurnForSycophancy({
+                userAnswer: input.learnerInput,
+                tutorFeedback: graded.data.feedbackMd,
+                expectedAnswer: session.propositionStatement,
+                deterministicGraderPassed: precheck.verifiedDeterministically
+                  ? precheck.verdict === 'pass'
+                  : null,
+                citationsCount: session.citations.length,
+                primaryModel: primaryModelRef,
+                configuredProviders: this.#deps.secretsStore.getStatus().configuredProviders,
+                router: this.#providerRouter,
+                offline: settings.offlineMode,
+                conceptTitle: session.conceptTitle,
+              });
+              await this.#deps.writerQueue.writeTransaction((db) => {
+                db.prepare(
+                  `INSERT INTO sycophancy_audit_logs
+                     (id, session_id, primary_model, auditor_model, audit_mode, sycophancy_detected, severity, findings_json, audited_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ).run(
+                  randomUUID(),
+                  session.sessionId,
+                  audit.primaryModelId,
+                  audit.auditorModelId,
+                  audit.auditMode,
+                  audit.sycophancyDetected ? 1 : 0,
+                  audit.severity,
+                  JSON.stringify(audit.findings),
+                  new Date().toISOString(),
+                );
+              });
+              if (audit.sycophancyDetected && audit.recommendedCorrection) {
+                aiFeedback = `${aiFeedback}\n\n> *Audit correction:* ${audit.recommendedCorrection}`;
+              }
+            } catch {
+              // Never crash a learner's study turn if audit logging fails
+            }
+          }
         } else {
           verdict = precheck.verdict;
           isCorrect = precheck.verdict === 'pass';

@@ -15,6 +15,7 @@
  */
 import { buildSandboxedSrcdoc } from '../nonce-csp.js';
 import { THREE_CAD_RUNTIME_JS } from './three-cad-bundle.generated.js';
+import type { TelemetryChannel, TelemetryPresetId } from './three-telemetry.js';
 
 export const THREE_CAD_PLUGIN_ID = 'three-cad' as const;
 
@@ -53,6 +54,10 @@ export interface ThreeCadSceneDefinition {
   animationKind?: 'cardiac_cycle' | 'exploded_assembly' | 'engine_cycle' | 'orbit_flow' | 'none';
   cutawayEnabled?: boolean;
   parts?: ThreeCadPartDefinition[];
+  /** Optional synced telemetry preset (e.g. `heart_ecg_wiggers`, `drone_wind_gust`). */
+  telemetryPreset?: TelemetryPresetId;
+  /** Optional explicit telemetry channel definitions (override preset channels). */
+  telemetryChannels?: TelemetryChannel[];
 }
 
 function threeCadCss(): string {

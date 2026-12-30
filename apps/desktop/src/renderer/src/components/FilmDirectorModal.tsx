@@ -17,6 +17,7 @@ import type {
   CourseCardSummary,
   FilmStoryboard,
   FilmStylePreset,
+  LessonVisualOverlay,
   PostVideoGateResult,
 } from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
@@ -25,7 +26,26 @@ export interface FilmDirectorModalProps {
   coreClient: CoreRpcClientLike;
   course: CourseCardSummary;
   lessonUuid?: string;
+  onOverlaySaved?: (overlay: LessonVisualOverlay) => void;
   onClose: () => void;
+}
+
+type VisualMaterialsMode = 'explainer' | 'overlay' | 'slider';
+type OverlayDiagramKind = 'layered_svg' | 'step_diagram' | 'diagram';
+type SliderPresetId = 'parabola' | 'vsd_heart';
+
+const SLIDER_PRESETS: Array<{ id: SliderPresetId; title: string; defaultParam: number }> = [
+  { id: 'parabola', title: 'Parabola Shift x^2 + kx + c', defaultParam: 0 },
+  { id: 'vsd_heart', title: 'VSD Heart Malformation', defaultParam: 50 },
+];
+
+function deterministicHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 const STYLE_PRESETS: Array<{ id: FilmStylePreset; label: string }> = [
@@ -38,13 +58,24 @@ export const FilmDirectorModal: React.FC<FilmDirectorModalProps> = ({
   coreClient,
   course,
   lessonUuid,
+  onOverlaySaved,
   onClose,
 }) => {
+  const [materialsMode, setMaterialsMode] = useState<VisualMaterialsMode>('explainer');
   const [stylePreset, setStylePreset] = useState<FilmStylePreset>('vox_editorial');
   const [includeCinematicHook, setIncludeCinematicHook] = useState(false);
   const [storyboard, setStoryboard] = useState<FilmStoryboard | null>(null);
   const [compiling, setCompiling] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // New #8: Confirm & Save Visual Overlay state
+  const [overlayTitle, setOverlayTitle] = useState(`${course.title} Visual`);
+  const [overlayKind, setOverlayKind] = useState<OverlayDiagramKind>('layered_svg');
+  const [sliderPreset, setSliderPreset] = useState<SliderPresetId>('parabola');
+  const [sliderParam, setSliderParam] = useState(0);
+  const [layoutAlign, setLayoutAlign] = useState<'center' | 'right_sticky'>('center');
+  const [savingOverlay, setSavingOverlay] = useState(false);
+  const [savedOverlay, setSavedOverlay] = useState<LessonVisualOverlay | null>(null);
 
   // Beat Player state
   const [activeBeatIdx, setActiveBeatIdx] = useState(0);
@@ -125,6 +156,72 @@ export const FilmDirectorModal: React.FC<FilmDirectorModalProps> = ({
     }
   };
 
+  const selectedSliderPreset =
+    SLIDER_PRESETS.find((p) => p.id === sliderPreset) ?? SLIDER_PRESETS[0];
+
+  const handleConfirmSaveOverlay = async (): Promise<void> => {
+    if (savingOverlay) return;
+    setSavingOverlay(true);
+    setErrorMsg(null);
+    try {
+      const title =
+        materialsMode === 'explainer'
+          ? storyboard?.title ?? `${course.title} Explainer Clip`
+          : materialsMode === 'overlay'
+            ? overlayTitle.trim() || `${course.title} Diagram`
+            : selectedSliderPreset.title;
+      const visualKind =
+        materialsMode === 'explainer'
+          ? 'explainer_clip'
+          : materialsMode === 'overlay'
+            ? overlayKind
+            : 'interactive_schema';
+      const lessonId = lessonUuid ?? 'lesson';
+      const payloadJson = JSON.stringify(
+        materialsMode === 'explainer'
+          ? {
+              mode: 'explainer_clip',
+              deterministic: true,
+              storyboardId: storyboard?.storyboardId ?? null,
+              beatCount: storyboard?.beats.length ?? 0,
+              stylePreset,
+            }
+          : materialsMode === 'overlay'
+            ? {
+                mode: 'diagram_overlay',
+                deterministic: true,
+                visualKind: overlayKind,
+                title,
+              }
+            : {
+                mode: 'interactive_schema',
+                deterministic: true,
+                preset: sliderPreset,
+                title,
+                paramValue: sliderParam,
+              },
+      );
+      const saved = await coreClient.call('overlays.saveConfirmed', {
+        courseId: course.id,
+        lessonId,
+        anchorParagraphHash: deterministicHash(`${lessonId}:${title}`),
+        anchorQuote: title,
+        visualKind,
+        title,
+        payloadJson,
+        layoutAlign,
+        userConfirmed: true,
+        estimatedUsd: 0,
+      });
+      setSavedOverlay(saved);
+      onOverlaySaved?.(saved);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingOverlay(false);
+    }
+  };
+
   const activeBeat = storyboard?.beats[activeBeatIdx] ?? null;
   const previewCostLabel = includeCinematicHook
     ? 'Est. ~$0.15 USD (Paid Cloud Hook)'
@@ -135,15 +232,15 @@ export const FilmDirectorModal: React.FC<FilmDirectorModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="AI Film Director Storyboard"
+        aria-label="Create Visual Learning Materials"
         className="apple-card rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-black/[0.06] px-6 py-4">
           <div className="flex items-center gap-2">
-            <Film className="h-4 w-4 text-[#0071E3]" />
+            <Sparkles className="h-4 w-4 text-[#0071E3]" />
             <h2 className="text-base font-semibold text-[#1D1D1F]">
-              AI Film Director · Storyboard
+              Create Visual Learning Materials
             </h2>
             <span className="rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6E73]">
               {course.title}
@@ -152,11 +249,42 @@ export const FilmDirectorModal: React.FC<FilmDirectorModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close storyboard modal"
+            aria-label="Close visual learning materials modal"
             className="rounded-lg p-1 text-[#6E6E73] hover:bg-black/[0.05] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* New #8: Visual Material Mode Switcher */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-black/[0.06] bg-white px-6 py-3">
+          {(
+            [
+              ['explainer', 'Explainer Clip / Storyboard'],
+              ['overlay', 'Diagram / Visual Overlay'],
+              ['slider', 'Interactive Slider Schema'],
+            ] as Array<[VisualMaterialsMode, string]>
+          ).map(([modeId, label]) => (
+            <button
+              key={modeId}
+              type="button"
+              aria-pressed={materialsMode === modeId}
+              onClick={() => {
+                setMaterialsMode(modeId);
+                setSavedOverlay(null);
+                if (modeId === 'slider' && sliderPreset === 'parabola') {
+                  setSliderParam(0);
+                }
+              }}
+              className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                materialsMode === modeId
+                  ? 'border-[#0071E3]/30 bg-[#0071E3]/10 text-[#0071E3]'
+                  : 'border-black/[0.1] bg-white text-[#424242] hover:bg-black/[0.03]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* Style & Cost Controls */}
@@ -215,7 +343,204 @@ export const FilmDirectorModal: React.FC<FilmDirectorModalProps> = ({
             </div>
           )}
 
-          {compiling || !storyboard ? (
+          {materialsMode !== 'explainer' ? (
+            <div className="space-y-4">
+              {materialsMode === 'overlay' ? (
+                <>
+                  <div className="rounded-2xl border border-black/[0.08] bg-[#FBFBFD] p-5 space-y-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#1D1D1F]">
+                        Diagram / Visual Overlay · Deterministic Preview
+                      </h3>
+                      <p className="text-[11px] text-[#6E6E73]">
+                        Layered SVG or step diagram generated locally at $0.00 USD. Saved only as a
+                        non-destructive lesson overlay.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-[#6E6E73]" htmlFor="overlay-title">
+                          Overlay title
+                        </label>
+                        <input
+                          id="overlay-title"
+                          type="text"
+                          dir="auto"
+                          aria-label="Visual overlay title"
+                          value={overlayTitle}
+                          onChange={(e) => setOverlayTitle(e.target.value)}
+                          className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-[#6E6E73]" htmlFor="overlay-kind">
+                          Overlay type
+                        </label>
+                        <select
+                          id="overlay-kind"
+                          aria-label="Overlay diagram kind"
+                          value={overlayKind}
+                          onChange={(e) =>
+                            setOverlayKind(e.target.value as OverlayDiagramKind)
+                          }
+                          className="w-full rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                        >
+                          <option value="layered_svg">Layered SVG</option>
+                          <option value="step_diagram">Step Diagram</option>
+                          <option value="diagram">Simple Diagram</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div
+                      data-testid="overlay-preview"
+                      className="rounded-xl border border-black/[0.08] bg-white p-4 space-y-3"
+                    >
+                      <div className="text-xs font-semibold text-[#1D1D1F]">
+                        {overlayTitle || 'Lesson Visual'} · {overlayKind}
+                      </div>
+                      {overlayKind === 'step_diagram' ? (
+                        <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-[#424245]">
+                          {['Identify structure', 'Trace mechanism', 'Apply to new condition'].map(
+                            (step, idx) => (
+                              <li
+                                key={step}
+                                className="rounded-lg border border-black/[0.08] bg-[#FBFBFD] px-3 py-2"
+                              >
+                                <span className="font-semibold text-[#0071E3]">{idx + 1}.</span>{' '}
+                                {step}
+                              </li>
+                            ),
+                          )}
+                        </ol>
+                      ) : (
+                        <svg
+                          viewBox="0 0 320 120"
+                          role="img"
+                          aria-label="Deterministic layered diagram preview"
+                          className="w-full max-h-[180px]"
+                        >
+                          <rect x="10" y="20" width="90" height="70" rx="12" fill="#E8F1FD" stroke="#0071E3" />
+                          <rect x="115" y="10" width="90" height="90" rx="12" fill="#F5F9FF" stroke="#0071E3" />
+                          <rect x="220" y="25" width="90" height="60" rx="12" fill="#ECFDF5" stroke="#059669" />
+                          <text x="55" y="60" textAnchor="middle" fontSize="11" fill="#1D1D1F">
+                            Input
+                          </text>
+                          <text x="160" y="60" textAnchor="middle" fontSize="11" fill="#1D1D1F">
+                            Mechanism
+                          </text>
+                          <text x="265" y="60" textAnchor="middle" fontSize="11" fill="#1D1D1F">
+                            Effect
+                          </text>
+                          <path d="M100 55 L115 55" stroke="#0071E3" strokeWidth="2" />
+                          <path d="M205 55 L220 55" stroke="#059669" strokeWidth="2" />
+                        </svg>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="rounded-2xl border border-black/[0.08] bg-[#FBFBFD] p-5 space-y-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#1D1D1F]">
+                        Interactive Slider Schema · Deterministic Preset
+                      </h3>
+                      <p className="text-[11px] text-[#6E6E73]">
+                        Move the slider to test the relationship before saving the interactive
+                        schema overlay.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-[#6E6E73]" htmlFor="slider-preset">
+                          Slider preset
+                        </label>
+                        <select
+                          id="slider-preset"
+                          aria-label="Slider schema preset"
+                          value={sliderPreset}
+                          onChange={(e) => {
+                            const next = e.target.value as SliderPresetId;
+                            setSliderPreset(next);
+                            setSliderParam(
+                              SLIDER_PRESETS.find((p) => p.id === next)?.defaultParam ?? 0,
+                            );
+                          }}
+                          className="w-full rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                        >
+                          {SLIDER_PRESETS.map((preset) => (
+                            <option key={preset.id} value={preset.id}>
+                              {preset.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-[#6E6E73]" htmlFor="slider-param">
+                          {sliderPreset === 'parabola' ? 'Linear coefficient k' : 'Shunt fraction (%)'}:{' '}
+                          <span className="font-semibold text-[#1D1D1F]">{sliderParam}</span>
+                        </label>
+                        <input
+                          id="slider-param"
+                          type="range"
+                          min={sliderPreset === 'parabola' ? -5 : 0}
+                          max={sliderPreset === 'parabola' ? 5 : 100}
+                          value={sliderParam}
+                          aria-label="Slider schema parameter"
+                          onChange={(e) => setSliderParam(Number(e.target.value))}
+                          className="w-full accent-[#0071E3]"
+                        />
+                      </div>
+                    </div>
+                    <div
+                      data-testid="slider-schema-preview"
+                      className="rounded-xl border border-black/[0.08] bg-white p-4 text-xs text-[#424245]"
+                    >
+                      {sliderPreset === 'parabola' ? (
+                        <div className="space-y-1">
+                          <div className="font-semibold text-[#1D1D1F]">
+                            y = x² + ({sliderParam})x + c
+                          </div>
+                          <div>
+                            Vertex shifts to x = {-sliderParam / 2}. Change k to watch the parabola
+                            slide horizontally while c fixes the y-intercept.
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <div className="font-semibold text-[#1D1D1F]">
+                            Ventricular Septal Defect · Shunt {sliderParam}%
+                          </div>
+                          <div>
+                            As shunt fraction rises, pulmonary-to-systemic flow ratio increases and
+                            left-heart volume overload follows.
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.06] bg-white p-3">
+                <label className="text-xs font-medium text-[#6E6E73]" htmlFor="overlay-layout-align">
+                  Layout alignment
+                </label>
+                <select
+                  id="overlay-layout-align"
+                  aria-label="Overlay layout alignment"
+                  value={layoutAlign}
+                  onChange={(e) =>
+                    setLayoutAlign(e.target.value as 'center' | 'right_sticky')
+                  }
+                  className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-xs text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                >
+                  <option value="center">Center editorial figure</option>
+                  <option value="right_sticky">Right sticky column</option>
+                </select>
+              </div>
+            </div>
+          ) : compiling || !storyboard ? (
             <div className="py-10 text-center text-sm text-[#6E6E73]">
               Compiling lesson storyboard...
             </div>
@@ -430,6 +755,34 @@ export const FilmDirectorModal: React.FC<FilmDirectorModalProps> = ({
               </form>
             </>
           )}
+        </div>
+
+        {/* New #8: Confirm & Save as Lesson Overlay Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.06] bg-[#FBFBFD] px-6 py-3">
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-medium text-[#424245]">
+              Cost preview: <span className="font-semibold text-[#1D1D1F]">$0.00 USD (local deterministic)</span>
+            </div>
+            <div className="text-[10px] text-[#6E6E73]">
+              Saved as a non-destructive overlay — lesson text will NOT be modified.
+            </div>
+            {savedOverlay && (
+              <div className="text-[11px] font-medium text-emerald-700">
+                Saved overlay &ldquo;{savedOverlay.title}&rdquo; ({savedOverlay.visualKind}).
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={savingOverlay}
+            onClick={() => void handleConfirmSaveOverlay()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0077ED] disabled:opacity-40 cursor-pointer"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            <span>
+              {savingOverlay ? 'Saving Overlay...' : 'Confirm & Save as Lesson Overlay'}
+            </span>
+          </button>
         </div>
       </div>
     </div>

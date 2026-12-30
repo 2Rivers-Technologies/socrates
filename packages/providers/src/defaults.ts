@@ -372,6 +372,111 @@ export function getEffectiveSystemPrompt(roleSlot: RoleSlotSettings): string {
   return roleSlot.customSystemPrompt ?? roleSlot.defaultSystemPrompt;
 }
 
+// ============================================================================
+// #20a — Deterministic Tutor Phase Variable (zero AI required)
+// ============================================================================
+
+export type TutorPhase = 'novice_worked' | 'guided_practice' | 'strict_socratic';
+
+export interface TutorPhaseResolutionInput {
+  masteryLevel: number;
+  mode?: string;
+  overridePhase?: TutorPhase | null;
+}
+
+/**
+ * Resolves the pedagogical phase deterministically from mastery level / mode.
+ * Never calls an LLM; offline mode and in-app AI both follow the same rule.
+ */
+export function resolveTutorPhase(input: TutorPhaseResolutionInput): TutorPhase {
+  if (input.overridePhase) {
+    return input.overridePhase;
+  }
+  if (input.mode === 'socratic_exam' && input.masteryLevel >= 2) {
+    return 'strict_socratic';
+  }
+  if (input.masteryLevel < 2) {
+    return 'novice_worked';
+  }
+  if (input.masteryLevel <= 3) {
+    return 'guided_practice';
+  }
+  return 'strict_socratic';
+}
+
+const TUTOR_PHASE_DIRECTIVES: Record<TutorPhase, string> = {
+  novice_worked:
+    'Provide clear worked examples and faded steps first; never withhold foundational explanations; verify one small step at a time.',
+  guided_practice:
+    'Ask for a brief prediction first, supply structured scaffolding hints on misses, and connect reasoning to verified sources.',
+  strict_socratic:
+    'Probe deeply without giving away answers, test boundary conditions and counterfactuals, and require unaided justification.',
+};
+
+/**
+ * Appends deterministic pedagogical directives for the resolved phase.
+ */
+export function buildPhaseAwareTutorPrompt(
+  basePrompt: string,
+  phase: TutorPhase,
+): string {
+  const trimmedBase = basePrompt.trimEnd();
+  return `${trimmedBase}\n\nPedagogical phase: ${phase}. ${TUTOR_PHASE_DIRECTIVES[phase]}`;
+}
+
+// ============================================================================
+// Model Family & Capability Tier Metadata (deterministic, no AI)
+// ============================================================================
+
+export type ModelFamily = 'deepseek' | 'gemini' | 'anthropic' | 'qwen' | 'other';
+
+export function getModelFamily(modelId: string, providerId?: string): ModelFamily {
+  const combined = `${providerId ?? ''} ${modelId}`.toLowerCase();
+  if (/deepseek/.test(combined)) return 'deepseek';
+  if (/claude|anthropic/.test(combined)) return 'anthropic';
+  if (/gemini|veo|nano-banana|vertex/.test(combined)) return 'gemini';
+  if (/qwen/.test(combined)) return 'qwen';
+  return 'other';
+}
+
+/**
+ * Deterministic 1..5 capability tier so equal-or-higher sycophancy auditing
+ * is explicit and reproducible: local 8B = 1, flash/neon/haiku = 2,
+ * hydrogen/pro/sonnet = 3, frontier (gpt-5/o-series/ultra) = 4, opus = 5.
+ */
+export function getModelCapabilityRank(providerId: string, modelId: string): number {
+  const lowerModel = modelId.toLowerCase();
+  const lowerProvider = (providerId ?? '').toLowerCase();
+
+  if (/opus/.test(lowerModel)) return 5;
+  if (/gpt-5|\bo3\b|\bo4\b|ultra/.test(lowerModel)) return 4;
+  if (/sonnet|hydrogen/.test(lowerModel)) return 3;
+
+  const isLocal =
+    lowerProvider.startsWith('local') ||
+    /:\s*\d+(?:\.\d+)?b\b/.test(lowerModel) ||
+    /(?:^|[-_])(?:\d+(?:\.\d+)?)b\b/.test(lowerModel);
+  if (isLocal) {
+    const sizeMatch = lowerModel.match(/(\d+(?:\.\d+)?)b\b/);
+    if (sizeMatch) {
+      const billions = Number.parseFloat(sizeMatch[1]!);
+      if (billions <= 9) return 1;
+      if (billions <= 30) return 2;
+      return 3;
+    }
+    return 1;
+  }
+
+  if (/deepseek.*pro|gemini.*pro|\bpro\b/.test(lowerModel)) return 3;
+  if (/flash|neon|haiku|mini|nano|turbo|lite/.test(lowerModel)) return 2;
+  if (/r1|reason/.test(lowerModel)) return 3;
+  if (/banana|veo|duplex/.test(lowerModel)) return 2;
+  if (/parakeet|whisper|remotion|stt/.test(lowerModel) || lowerProvider.includes('stt')) {
+    return 1;
+  }
+  return lowerProvider.startsWith('local') || lowerProvider === 'local_code' ? 1 : 2;
+}
+
 export function findCatalogModel(
   providerId: string,
   modelId: string,

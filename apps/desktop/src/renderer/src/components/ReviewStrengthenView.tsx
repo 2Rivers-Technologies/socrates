@@ -6,12 +6,18 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
-  Moon,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
-import type { CoreRpcResult, DueReviewCard, FsrsRating } from '@socrates/contracts';
+import type {
+  CoreRpcResult,
+  DueReviewCard,
+  FsrsRating,
+  QuestionFormat,
+} from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
+import { RichStudyTextarea } from '../lib/writing-surface';
 
 type SubmitReviewResult = CoreRpcResult<'fsrs.submitReview'>;
 
@@ -19,13 +25,20 @@ export interface ReviewStrengthenViewProps {
   coreClient: CoreRpcClientLike;
   courseId?: string;
   courseTitle?: string;
+  defaultQuestionFormat?: QuestionFormat;
 }
 
 export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
   coreClient,
   courseId,
   courseTitle,
+  defaultQuestionFormat,
 }) => {
+  const [questionFormat, setQuestionFormat] = useState<QuestionFormat>(() => {
+    if (defaultQuestionFormat) return defaultQuestionFormat;
+    if (courseTitle && /MIR/i.test(courseTitle)) return 'mcq_primary';
+    return 'mixed';
+  });
   const [cards, setCards] = useState<DueReviewCard[]>([]);
   const [totalDue, setTotalDue] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -43,6 +56,8 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
   const [coverUpEnabled, setCoverUpEnabled] = useState(true);
   const [revealed, setRevealed] = useState(false);
   const [thinkingText, setThinkingText] = useState('');
+  const [elaboratedText, setElaboratedText] = useState('');
+  const [reasoningOpen, setReasoningOpen] = useState(false);
   const [confidencePct, setConfidencePct] = useState(50);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [idkClicked, setIdkClicked] = useState(false);
@@ -76,6 +91,9 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
   const currentCard = cards[currentIndex] ?? null;
 
   const isAnswerShown = !coverUpEnabled || revealed;
+  const mcqPrimaryImmediate =
+    questionFormat === 'mcq_primary' &&
+    Boolean(currentCard?.options && currentCard.options.length > 0);
 
   const wasCorrect = (() => {
     if (!currentCard) return false;
@@ -93,6 +111,8 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
   const resetCardState = (): void => {
     setRevealed(false);
     setThinkingText('');
+    setElaboratedText('');
+    setReasoningOpen(false);
     setConfidencePct(50);
     setDelayedJolPct(null);
     setSelectedOption(null);
@@ -104,6 +124,26 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
     setIdkClicked(true);
     setManualCorrect(false);
     setRevealed(true);
+  };
+
+  const handleToggleQuestionFormat = (): void => {
+    const next: QuestionFormat =
+      questionFormat === 'mcq_primary' ? 'mixed' : 'mcq_primary';
+    setQuestionFormat(next);
+    if (courseId) {
+      try {
+        void Promise.resolve(
+          coreClient.call('courses.setQuestionFormat', {
+            courseId,
+            defaultQuestionFormat: next,
+          }),
+        ).catch(() => {
+          // Non-blocking: older/mock clients may not implement persistence.
+        });
+      } catch {
+        // Non-blocking: synchronous mock rejection also leaves UI responsive.
+      }
+    }
   };
 
   const handleSubmitRating = async (rating: FsrsRating): Promise<void> => {
@@ -119,8 +159,12 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
         rating,
         wasCorrect: derivedCorrect,
         statedConfidence: confidencePct / 100,
-        thinkingFieldText: thinkingText.trim() || undefined,
+        thinkingFieldText:
+          [thinkingText.trim(), elaboratedText.trim()].filter(Boolean).join('\n\n') ||
+          undefined,
         sourceEvent: 'fsrs_review',
+        retrievalMode:
+          currentCard.reps >= 2 ? 'elaborated_why_apply' : 'standard',
       });
       setLastResult(result);
       setReviewedCount((prev) => prev + 1);
@@ -208,6 +252,19 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
           >
             {coverUpEnabled ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
             <span>Cover-Up Recall: {coverUpEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="question-format-toggle"
+            onClick={handleToggleQuestionFormat}
+            className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.1] bg-white px-3 py-1 text-[11px] font-medium text-[#424245] hover:bg-black/[0.03] cursor-pointer"
+          >
+            <span>
+              {questionFormat === 'mcq_primary'
+                ? 'Format: MCQ-First (MIR)'
+                : 'Format: Mixed'}
+            </span>
           </button>
         </div>
       </div>
@@ -304,12 +361,6 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
             <span>Next review in {lastResult.scheduledDays}d</span>
           </div>
           <div className="flex items-center gap-2">
-            {lastResult.sleepGateHeld && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-800">
-                <Moon className="h-3 w-3" />
-                Sleep-Gate Held (post-sleep required for L4–5)
-              </span>
-            )}
             {lastResult.knowledgeCollapseProtected && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900">
                 <ShieldCheck className="h-3 w-3" />
@@ -390,66 +441,199 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
             {currentCard.stem}
           </div>
 
-          {/* Thinking Field + Confidence Slider */}
-          <div className="space-y-3 rounded-xl bg-[#FBFBFD] border border-black/[0.07] p-4">
-            <label className="block text-xs font-medium text-[#6E6E73]">
-              Thinking Field (recall unaided before revealing)
-            </label>
-            <textarea
-              value={thinkingText}
-              dir="auto"
-              onChange={(e) => setThinkingText(e.target.value)}
-              placeholder="Write your reasoning or answer from memory..."
-              rows={3}
-              className="w-full rounded-xl border border-black/[0.1] bg-white px-3 py-2 text-sm text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0071E3] focus:outline-none resize-none"
-            />
-            <div className="flex items-center justify-between gap-4">
-              <label className="text-xs font-medium text-[#6E6E73]">
-                Confidence: <span className="font-semibold text-[#1D1D1F]">{confidencePct}%</span>
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={confidencePct}
-                aria-label="Confidence slider"
-                onChange={(e) => setConfidencePct(Number(e.target.value))}
-                className="flex-1 max-w-xs accent-[#0071E3]"
+          {/* #14: Elaborated Retrieval (reps >= 2) */}
+          {currentCard.reps >= 2 && (
+            <div
+              data-testid="elaborated-retrieval-prompt"
+              className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2"
+            >
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-900">
+                <Sparkles className="h-3 w-3" />
+                <span>Elaborated Retrieval · Why / Apply</span>
+              </div>
+              <p className="text-xs leading-relaxed text-indigo-950">
+                Why does this mechanism hold, and how would you apply it if a key condition
+                changed?
+              </p>
+              <RichStudyTextarea
+                value={elaboratedText}
+                onChange={setElaboratedText}
+                rows={2}
+                placeholder="Explain why it holds and how you would apply it if a key condition changed..."
+                ariaLabel="Elaborated retrieval response"
+                showPreviewToggle={false}
               />
             </div>
+          )}
 
-            {/* Task #6: Delayed Cue-Only JOL for factual cards before reveal */}
-            {currentCard.questionKind !== 'problem_solving' && !isAnswerShown && (
-              <div className="space-y-1.5 border-t border-black/[0.06] pt-3">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="delayed-jol-slider"
-                    className="text-xs font-medium text-[#6E6E73]"
-                  >
-                    <span className="block">Delayed Recall Check (JOL)</span>
-                    <span className="block text-[11px] text-[#6E6E73]">
-                      How likely are you to recall this in 1 week?
-                    </span>
-                  </label>
-                  <span className="text-xs font-semibold text-[#1D1D1F]">
-                    {delayedJolPct ?? confidencePct}%
-                  </span>
-                </div>
-                <input
-                  id="delayed-jol-slider"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={delayedJolPct ?? confidencePct}
-                  aria-label="Delayed Recall Check (JOL)"
-                  onChange={(e) => setDelayedJolPct(Number(e.target.value))}
-                  className="w-full accent-[#0071E3]"
-                />
+          {mcqPrimaryImmediate ? (
+            <>
+              {/* #4: MIR Official-Style MCQ Choices immediately visible */}
+              <div data-testid="mir-mcq-choices" className="space-y-2">
+                {currentCard.options!.map((opt) => {
+                  const isSelected = selectedOption === opt;
+                  const isRight = opt.trim() === currentCard.correctAnswer.trim();
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => {
+                        setSelectedOption(opt);
+                        setIdkClicked(false);
+                        setRevealed(true);
+                      }}
+                      className={`w-full text-left rounded-xl border px-4 py-2.5 text-sm transition-colors cursor-pointer ${
+                        isSelected
+                          ? isRight
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-medium'
+                            : 'border-red-400 bg-red-50 text-red-950'
+                          : isRight && revealed
+                            ? 'border-emerald-300/80 bg-emerald-50/40 text-[#1D1D1F]'
+                            : 'border-black/[0.08] bg-white hover:bg-black/[0.02]'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </div>
+
+              {/* Compact collapsible Optional Reasoning Box: never blocks MCQ selection/rating */}
+              <div className="rounded-xl border border-black/[0.07] bg-[#FBFBFD] p-4 space-y-2.5">
+                <button
+                  type="button"
+                  aria-expanded={reasoningOpen}
+                  onClick={() => setReasoningOpen((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <span className="text-xs font-semibold text-[#1D1D1F]">
+                    Optional Reasoning Box
+                  </span>
+                  <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[10px] font-medium text-[#6E6E73]">
+                    Optional · never blocks selection
+                  </span>
+                </button>
+                {reasoningOpen && (
+                  <RichStudyTextarea
+                    value={thinkingText}
+                    onChange={setThinkingText}
+                    rows={3}
+                    placeholder="Optional: explain your reasoning from memory..."
+                    ariaLabel="Optional reasoning box"
+                    showPreviewToggle={false}
+                  />
+                )}
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-xs font-medium text-[#6E6E73]">
+                    Confidence: <span className="font-semibold text-[#1D1D1F]">{confidencePct}%</span>
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={confidencePct}
+                    aria-label="Confidence slider"
+                    onChange={(e) => setConfidencePct(Number(e.target.value))}
+                    className="flex-1 max-w-xs accent-[#0071E3]"
+                  />
+                </div>
+                {currentCard.questionKind !== 'problem_solving' && !isAnswerShown && (
+                  <div className="space-y-1.5 border-t border-black/[0.06] pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="delayed-jol-slider"
+                        className="text-xs font-medium text-[#6E6E73]"
+                      >
+                        <span className="block">Delayed Recall Check (JOL)</span>
+                        <span className="block text-[11px] text-[#6E6E73]">
+                          How likely are you to recall this in 1 week?
+                        </span>
+                      </label>
+                      <span className="text-xs font-semibold text-[#1D1D1F]">
+                        {delayedJolPct ?? confidencePct}%
+                      </span>
+                    </div>
+                    <input
+                      id="delayed-jol-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={delayedJolPct ?? confidencePct}
+                      aria-label="Delayed Recall Check (JOL)"
+                      onChange={(e) => setDelayedJolPct(Number(e.target.value))}
+                      className="w-full accent-[#0071E3]"
+                    />
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Thinking Field + Confidence Slider (Mixed format) */}
+              <div className="space-y-3 rounded-xl bg-[#FBFBFD] border border-black/[0.07] p-4">
+                <label className="block text-xs font-medium text-[#6E6E73]">
+                  Thinking Field (recall unaided before revealing)
+                </label>
+                <RichStudyTextarea
+                  value={thinkingText}
+                  onChange={setThinkingText}
+                  rows={3}
+                  placeholder="Write your reasoning or answer from memory..."
+                  ariaLabel="Thinking Field"
+                  textareaClassName="rounded-xl border border-black/[0.1] bg-white px-3 py-2 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                  showPreviewToggle={false}
+                />
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-xs font-medium text-[#6E6E73]">
+                    Confidence: <span className="font-semibold text-[#1D1D1F]">{confidencePct}%</span>
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={confidencePct}
+                    aria-label="Confidence slider"
+                    onChange={(e) => setConfidencePct(Number(e.target.value))}
+                    className="flex-1 max-w-xs accent-[#0071E3]"
+                  />
+                </div>
+
+                {/* Task #6: Delayed Cue-Only JOL for factual cards before reveal */}
+                {currentCard.questionKind !== 'problem_solving' && !isAnswerShown && (
+                  <div className="space-y-1.5 border-t border-black/[0.06] pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="delayed-jol-slider"
+                        className="text-xs font-medium text-[#6E6E73]"
+                      >
+                        <span className="block">Delayed Recall Check (JOL)</span>
+                        <span className="block text-[11px] text-[#6E6E73]">
+                          How likely are you to recall this in 1 week?
+                        </span>
+                      </label>
+                      <span className="text-xs font-semibold text-[#1D1D1F]">
+                        {delayedJolPct ?? confidencePct}%
+                      </span>
+                    </div>
+                    <input
+                      id="delayed-jol-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={delayedJolPct ?? confidencePct}
+                      aria-label="Delayed Recall Check (JOL)"
+                      onChange={(e) => setDelayedJolPct(Number(e.target.value))}
+                      className="w-full accent-[#0071E3]"
+                    />
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           {/* Cover-Up Gate Buttons */}
           {!isAnswerShown ? (
@@ -472,8 +656,8 @@ export const ReviewStrengthenView: React.FC<ReviewStrengthenViewProps> = ({
             </div>
           ) : (
             <div className="space-y-4 pt-1">
-              {/* MCQ Options if present */}
-              {currentCard.options && currentCard.options.length > 0 && (
+              {/* MCQ Options if present (mixed format; MIR MCQ-First renders them above) */}
+              {!mcqPrimaryImmediate && currentCard.options && currentCard.options.length > 0 && (
                 <div className="space-y-2">
                   {currentCard.options.map((opt) => {
                     const isSelected = selectedOption === opt;

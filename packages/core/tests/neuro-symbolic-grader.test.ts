@@ -387,7 +387,8 @@ describe('CoreRpcRouter — Neuro-Symbolic Pre-Grader Wiring in #submitStudyTurn
       })) as typeof providerRouter.completeText;
 
       providerRouter.completeStructured = (async (req) => {
-        capturedPrompt = req.messages.map((m) => m.content).join('\n');
+        const msg = req.messages.map((m) => m.content).join('\n');
+        capturedPrompt = capturedPrompt ? `${capturedPrompt}\n---\n${msg}` : msg;
         return {
           data: {
             verdict: opts.fakeLlmVerdict ?? 'pass',

@@ -6,10 +6,14 @@ import {
 } from '@socrates/contracts';
 
 // ============================================================================
-// 1. Sleep-Gated Mastery & Overlearning Cap
+// 1. Same-Session Mastery Cap & Unprompted-Recall Gate
 // ============================================================================
 
-export const SLEEP_GATE_HOURS = 12;
+// UDR #19 removed the artificial 12-hour sleep gate: learners can complete a
+// topic in one sitting. Long-term consolidation is tracked via FSRS, delayed
+// testing, and the 3-session consolidation criterion rather than blocking
+// mastery promotion on elapsed hours.
+export const SLEEP_GATE_HOURS = 0;
 
 export interface MasteryProgressionInput {
   currentLevel: MasteryLevel;
@@ -28,7 +32,7 @@ export interface MasteryProgressionResult {
 export function evaluateMasteryProgression(
   input: MasteryProgressionInput,
 ): MasteryProgressionResult {
-  const { currentLevel, proposedLevel, hoursSinceLastTest, unpromptedRecall } = input;
+  const { currentLevel, proposedLevel, unpromptedRecall } = input;
 
   if (proposedLevel <= currentLevel) {
     return {
@@ -43,17 +47,14 @@ export function evaluateMasteryProgression(
   const cappedSameSession = proposedLevel > maxSameSessionLevel;
   const candidateLevel = cappedSameSession ? maxSameSessionLevel : proposedLevel;
 
-  if (candidateLevel >= 4) {
-    const hasSlept = hoursSinceLastTest !== null && hoursSinceLastTest >= SLEEP_GATE_HOURS;
-    if (!hasSlept || !unpromptedRecall) {
-      const heldLevel = (currentLevel >= 4 ? currentLevel : 3) as MasteryLevel;
-      return {
-        nextLevel: heldLevel,
-        sleepGateHeld: true,
-        cappedSameSession,
-        reason: !hasSlept ? 'sleep_gate_hours_not_met' : 'unprompted_recall_required',
-      };
-    }
+  if (candidateLevel >= 4 && !unpromptedRecall) {
+    const heldLevel = (currentLevel >= 4 ? currentLevel : 3) as MasteryLevel;
+    return {
+      nextLevel: heldLevel,
+      sleepGateHeld: false,
+      cappedSameSession,
+      reason: 'unprompted_recall_required',
+    };
   }
 
   return {

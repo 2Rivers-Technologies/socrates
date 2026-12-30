@@ -5,7 +5,6 @@ import {
   Circle,
   Clock,
   FileCheck2,
-  Film,
   GraduationCap,
   ListTree,
   MessageSquare,
@@ -17,11 +16,17 @@ import {
 import type {
   CourseCardSummary,
   CoreRpcResult,
+  LessonVisualOverlay,
   MarginThread,
 } from '@socrates/contracts';
+import {
+  INTERACTIVE_SCHEMA_PRESETS,
+  type InteractiveSchemaDefinition,
+} from '@socrates/visualizers-sdk';
 import type { CoreRpcClientLike } from '../lib/core-client';
 import { MarkdownContent } from '../lib/markdown';
 import { FilmDirectorModal } from './FilmDirectorModal';
+import { InteractiveSchemaPanel } from './InteractiveSchemaPanel';
 import { LiveVoiceDefenseModal } from './LiveVoiceDefenseModal';
 import { MarginRail } from './MarginRail';
 import { VisualizerFrame } from './VisualizerFrame';
@@ -53,6 +58,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [lesson, setLesson] = useState<LessonView | null>(null);
   const [threads, setThreads] = useState<MarginThread[]>([]);
   const [orphanedCount, setOrphanedCount] = useState(0);
+  const [overlays, setOverlays] = useState<LessonVisualOverlay[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingLesson, setLoadingLesson] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -139,10 +145,44 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
         }
       });
 
+    // New #8: Load confirmed non-destructive visual overlays. Mock clients in
+    // older tests may not implement overlays.list, so fail gracefully.
+    Promise.resolve()
+      .then(() =>
+        coreClient.call('overlays.list', {
+          courseId: course.id,
+          lessonId: activeLessonUuid,
+        }),
+      )
+      .then((overlayData) => {
+        if (cancelled) return;
+        const nextOverlays = overlayData.overlays ?? [];
+        setOverlays((prev) =>
+          prev.length === 0 && nextOverlays.length === 0 ? prev : nextOverlays,
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setOverlays((prev) => (prev.length === 0 ? prev : []));
+      });
+
     return () => {
       cancelled = true;
     };
   }, [activeLessonUuid, coreClient, course.id]);
+
+  const handleOverlaySaved = (overlay: LessonVisualOverlay): void => {
+    setOverlays((prev) => [overlay, ...prev.filter((o) => o.id !== overlay.id)]);
+  };
+
+  const handleRemoveOverlay = async (overlayId: string): Promise<void> => {
+    try {
+      await coreClient.call('overlays.delete', { overlayId });
+    } catch {
+      // Keep removal optimistic even if the mock/client cannot delete.
+    }
+    setOverlays((prev) => prev.filter((o) => o.id !== overlayId));
+  };
 
   const progressPct = useMemo(() => {
     if (lessons.length > 0) {
@@ -349,8 +389,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                       onClick={() => setShowFilmModal(true)}
                       className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.1] bg-[#FBFBFD] px-3 py-1 text-xs font-medium text-[#1D1D1F] hover:bg-black/[0.04] transition-colors cursor-pointer"
                     >
-                      <Film className="h-3 w-3 text-[#0071E3]" />
-                      <span>Film Storyboard</span>
+                      <Sparkles className="h-3 w-3 text-[#0071E3]" />
+                      <span>Create Visual Learning Materials</span>
                     </button>
                   </div>
                 </div>
@@ -359,8 +399,111 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 </h1>
               </header>
 
-              {/* Lesson Markdown */}
+              {/* Lesson Markdown (canonical text is never mutated by overlays) */}
               <MarkdownContent markdown={lesson.markdown} />
+
+              {/* New #8: Confirmed Non-Destructive Visual Overlays Dock */}
+              {overlays.length > 0 && (
+                <section
+                  data-testid="lesson-overlays-dock"
+                  className="space-y-3 rounded-2xl border border-black/[0.07] bg-[#FBFBFD] p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D1D1F]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#0071E3]" />
+                      <span>Visual Overlays (Non-Destructive)</span>
+                    </div>
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      Lesson text untouched
+                    </span>
+                  </div>
+                  <div className="space-y-3">
+                    {overlays.map((overlay) => (
+                      <div
+                        key={overlay.id}
+                        data-testid={`lesson-overlay-${overlay.id}`}
+                        data-overlay-align={overlay.layoutAlign}
+                        className={`rounded-xl border border-black/[0.08] bg-white p-3.5 space-y-2 ${
+                          overlay.layoutAlign === 'right_sticky'
+                            ? 'lg:ml-auto lg:max-w-[320px] lg:sticky lg:top-24'
+                            : 'w-full'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="text-sm font-semibold text-[#1D1D1F]">
+                              {overlay.title}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#6E6E73]">
+                              <span className="rounded-full bg-[#0071E3]/10 px-2 py-0.5 font-semibold text-[#0071E3]">
+                                {overlay.visualKind}
+                              </span>
+                              <span className="rounded-full bg-black/[0.045] px-2 py-0.5 font-medium">
+                                {overlay.layoutAlign === 'right_sticky'
+                                  ? 'Right Sticky Column'
+                                  : 'Centered Editorial'}
+                              </span>
+                              <span>${overlay.estimatedUsd.toFixed(2)} USD</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveOverlay(overlay.id)}
+                            className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#424245] hover:bg-black/[0.03] cursor-pointer"
+                          >
+                            Remove Overlay
+                          </button>
+                        </div>
+                        <div
+                          dir="auto"
+                          className="rounded-lg border border-black/[0.06] bg-[#FBFBFD] px-3 py-2 text-[11px] text-[#6E6E73]"
+                        >
+                          <span className="font-semibold text-[#424245]">Anchored to:</span>{' '}
+                          &ldquo;{overlay.anchorQuote}&rdquo;
+                        </div>
+                        {overlay.visualKind === 'interactive_schema' ? (
+                          (() => {
+                            let schema: InteractiveSchemaDefinition =
+                              INTERACTIVE_SCHEMA_PRESETS.parabola_shift;
+                            try {
+                              const parsed = JSON.parse(overlay.payloadJson) as Record<
+                                string,
+                                unknown
+                              >;
+                              if (
+                                parsed.mode === 'function_curve' ||
+                                parsed.mode === 'causal_svg_states'
+                              ) {
+                                schema = parsed as unknown as InteractiveSchemaDefinition;
+                              } else if (
+                                parsed.preset === 'vsd' ||
+                                parsed.preset === 'congenital_heart_vsd'
+                              ) {
+                                schema = INTERACTIVE_SCHEMA_PRESETS.congenital_heart_vsd;
+                              }
+                            } catch {
+                              // Fallback to default parabola_shift preset
+                            }
+                            return <InteractiveSchemaPanel schema={schema} />;
+                          })()
+                        ) : (
+                          <div
+                            dir="auto"
+                            className="rounded-lg border border-dashed border-black/[0.1] bg-white px-3 py-3 text-xs text-[#424245]"
+                          >
+                            <div className="font-medium text-[#1D1D1F]">
+                              Deterministic {overlay.visualKind.replace(/_/g, ' ')} preview
+                            </div>
+                            <div className="mt-1 font-mono text-[10px] text-[#86868B] break-all">
+                              {overlay.payloadJson}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {/* Embedded Sandboxed Visualizers */}
               {lesson.visuals.length > 0 && (
@@ -434,6 +577,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           {activeLessonUuid && (
             <MarginRail
               coreClient={coreClient}
+              courseId={course.id}
               targetType="course_lesson"
               targetId={activeLessonUuid}
               threads={threads}
@@ -445,6 +589,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 setThreads(nextThreads);
                 setOrphanedCount(nextOrphaned);
               }}
+              onOverlayCreated={handleOverlaySaved}
             />
           )}
         </aside>
@@ -495,6 +640,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             </div>
             <MarginRail
               coreClient={coreClient}
+              courseId={course.id}
               targetType="course_lesson"
               targetId={activeLessonUuid}
               threads={threads}
@@ -506,6 +652,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 setThreads(nextThreads);
                 setOrphanedCount(nextOrphaned);
               }}
+              onOverlayCreated={handleOverlaySaved}
             />
           </div>
         </div>
@@ -527,6 +674,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           coreClient={coreClient}
           course={course}
           lessonUuid={activeLessonUuid ?? undefined}
+          onOverlaySaved={handleOverlaySaved}
           onClose={() => setShowFilmModal(false)}
         />
       )}

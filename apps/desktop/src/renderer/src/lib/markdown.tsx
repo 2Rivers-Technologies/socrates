@@ -198,12 +198,199 @@ function isParagraphBoundary(lines: string[], index: number): boolean {
   if (/^\s*\d+\.\s+/.test(line)) return true;
   if (isHorizontalRule(line)) return true;
   if (isTableStart(lines, index)) return true;
+  if (isDirectiveBoundaryLine(line)) return true;
   return false;
 }
 
 function parseAlignStyle(align?: 'left' | 'center' | 'right'): React.CSSProperties | undefined {
   if (!align) return undefined;
   return { textAlign: align };
+}
+
+export interface LayoutDirective {
+  align: 'center' | 'right' | 'left' | null;
+  sticky: boolean;
+  title: string | null;
+}
+
+/**
+ * Parse layout directives such as `{align=center}`, `{align=right sticky=true}`,
+ * or `:::visual{align=right sticky=true title="Cardiac Shunt"}`.
+ */
+export function parseLayoutDirectives(raw: string): LayoutDirective {
+  const result: LayoutDirective = { align: null, sticky: false, title: null };
+  if (!raw) return result;
+
+  let text = raw.trim();
+  const braceMatch = /\{([^}]*)\}/.exec(text);
+  if (braceMatch) {
+    text = braceMatch[1];
+  } else if (text.startsWith(':::')) {
+    text = text.replace(/^:::[\w-]*\s*/, '');
+  }
+
+  const alignMatch = /\balign\s*=\s*["']?(center|right|left)["']?/i.exec(text);
+  if (alignMatch) {
+    result.align = alignMatch[1].toLowerCase() as 'center' | 'right' | 'left';
+  }
+
+  if (
+    /\bsticky\s*=\s*(?:true|1|yes)\b/i.test(text) ||
+    /(?:^|\s)sticky(?:\s|$)/i.test(text)
+  ) {
+    result.sticky = true;
+  }
+
+  const titleMatch = /\btitle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/i.exec(text);
+  if (titleMatch) {
+    result.title = titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] ?? null;
+  }
+  if (!result.title) {
+    const bracketMatch = /\[([^\]]+)\]/.exec(raw);
+    if (bracketMatch && bracketMatch[1].trim()) {
+      result.title = bracketMatch[1].trim();
+    }
+  }
+  return result;
+}
+
+interface ParsedVisual {
+  title: string;
+  target: string;
+  kind: 'image' | 'video' | 'visual' | 'block';
+  directive: LayoutDirective;
+  description: string;
+  nextIndex: number;
+}
+
+function parseVisualAt(lines: string[], index: number): ParsedVisual | null {
+  const line = lines[index];
+  const trimmed = line.trim();
+
+  // Standalone fenced visual directive block: :::visual{...} ... :::
+  const fenceMatch = /^:::(?:visual|figure|media)(?:\s*\{([^}]*)\})?(?:\s+(.*))?$/.exec(
+    trimmed,
+  );
+  if (fenceMatch) {
+    const attrText = fenceMatch[1] ?? fenceMatch[2] ?? '';
+    const directive = parseLayoutDirectives(`{${attrText}}`);
+    const contentLines: string[] = [];
+    let j = index + 1;
+    while (j < lines.length && !/^:::\s*$/.test(lines[j].trim())) {
+      contentLines.push(lines[j]);
+      j += 1;
+    }
+    if (j < lines.length) j += 1;
+    return {
+      title: directive.title ?? 'Lesson Visual',
+      target: '',
+      kind: 'block',
+      directive,
+      description: contentLines.join('\n').trim(),
+      nextIndex: j,
+    };
+  }
+
+  // Single-line visual directive: ::visual[Title](id){align=right sticky=true}
+  const visualMatch = /^::visual\[([^\]]*)\]\(([^)]+)\)\s*(?:\{([^}]*)\})?\s*$/.exec(
+    trimmed,
+  );
+  if (visualMatch) {
+    const directive = parseLayoutDirectives(
+      visualMatch[3] ? `{${visualMatch[3]}}` : '',
+    );
+    const title = visualMatch[1].trim() || directive.title || 'Lesson Visual';
+    if (!directive.title) directive.title = title;
+    return {
+      title,
+      target: visualMatch[2].trim(),
+      kind: 'visual',
+      directive,
+      description: '',
+      nextIndex: index + 1,
+    };
+  }
+
+  // Markdown media line: ![Alt text](url){align=center}
+  const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)\s*(?:\{([^}]*)\})?\s*$/.exec(trimmed);
+  if (imgMatch) {
+    const attrText = imgMatch[3] ?? '';
+    const directive = parseLayoutDirectives(attrText ? `{${attrText}}` : '');
+    const target = imgMatch[2].trim();
+    const isVideo = /\.(?:mp4|webm)(?:\?.*)?$/i.test(target);
+    const isVisualRef = target.startsWith('visual:');
+    if (!imgMatch[3] && !isVideo && !isVisualRef) return null;
+    const alt = imgMatch[1].trim();
+    if (!directive.title) directive.title = alt || null;
+    return {
+      title: alt || directive.title || (isVideo ? 'Video' : 'Figure'),
+      target,
+      kind: isVideo ? 'video' : isVisualRef ? 'visual' : 'image',
+      directive,
+      description: '',
+      nextIndex: index + 1,
+    };
+  }
+
+  // Bare video link: [Caption](clip.mp4){align=center}
+  const linkMatch = /^\[([^\]]*)\]\(([^)]+)\)\s*(?:\{([^}]*)\})?\s*$/.exec(trimmed);
+  if (linkMatch && /\.(?:mp4|webm)(?:\?.*)?$/i.test(linkMatch[2].trim())) {
+    const attrText = linkMatch[3] ?? '';
+    const directive = parseLayoutDirectives(attrText ? `{${attrText}}` : '');
+    const caption = linkMatch[1].trim();
+    if (!directive.title) directive.title = caption || null;
+    return {
+      title: caption || 'Video',
+      target: linkMatch[2].trim(),
+      kind: 'video',
+      directive,
+      description: '',
+      nextIndex: index + 1,
+    };
+  }
+
+  return null;
+}
+
+function isDirectiveBoundaryLine(line: string): boolean {
+  const trimmed = line.trimStart();
+  if (/^:::(?:visual|figure|media)\b/.test(trimmed)) return true;
+  if (/^:::\s*$/.test(trimmed)) return true;
+  if (/^::visual\[/.test(trimmed)) return true;
+  if (/^!\[[^\]]*\]\([^)]+\)\s*\{[^}]*\}/.test(trimmed)) return true;
+  if (/^\[[^\]]*\]\([^)]+\.(?:mp4|webm)(?:\?[^)]*)?\)/.test(trimmed)) return true;
+  if (/^!\[[^\]]*\]\(visual:[^)]+\)/.test(trimmed)) return true;
+  return false;
+}
+
+function collectFollowingParagraphs(
+  lines: string[],
+  start: number,
+): { paragraphs: string[]; nextIndex: number } {
+  const paragraphs: string[] = [];
+  let i = start;
+  while (i < lines.length) {
+    let j = i;
+    while (j < lines.length && lines[j].trim() === '') j += 1;
+    if (j >= lines.length) return { paragraphs, nextIndex: j };
+    if (isParagraphBoundary(lines, j) || isDirectiveBoundaryLine(lines[j])) {
+      return { paragraphs, nextIndex: j };
+    }
+    const paraLines: string[] = [];
+    while (
+      j < lines.length &&
+      lines[j].trim() !== '' &&
+      !isParagraphBoundary(lines, j) &&
+      !isDirectiveBoundaryLine(lines[j])
+    ) {
+      paraLines.push(lines[j]);
+      j += 1;
+    }
+    if (paraLines.length === 0) return { paragraphs, nextIndex: j };
+    paragraphs.push(paraLines.join(' '));
+    i = j;
+  }
+  return { paragraphs, nextIndex: i };
 }
 
 export const MarkdownContent: React.FC<{ markdown: string; className?: string }> = ({
@@ -213,6 +400,113 @@ export const MarkdownContent: React.FC<{ markdown: string; className?: string }>
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const elements: React.ReactNode[] = [];
   let i = 0;
+
+  const isRightStickyVisual = (parsed: ParsedVisual): boolean =>
+    parsed.directive.align === 'right' ||
+    (parsed.directive.sticky && parsed.directive.align !== 'center');
+
+  const renderVisualFigure = (parsed: ParsedVisual, keyPrefix: string): React.ReactNode => {
+    const visualId = parsed.target.startsWith('visual:')
+      ? parsed.target.slice('visual:'.length)
+      : parsed.target;
+
+    let body: React.ReactNode;
+    if (parsed.kind === 'video') {
+      body = (
+        <video
+          controls
+          preload="metadata"
+          src={parsed.target}
+          aria-label={parsed.title}
+          className="max-h-[320px] w-full rounded-lg bg-black/[0.04]"
+        />
+      );
+    } else if (parsed.kind === 'image') {
+      body = (
+        <img
+          src={parsed.target}
+          alt={parsed.title}
+          className="max-h-[320px] w-full rounded-lg object-contain"
+        />
+      );
+    } else {
+      body = (
+        <div className="w-full space-y-2 text-center">
+          <div className="inline-flex items-center rounded-full bg-[#0071E3]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#0071E3]">
+            {parsed.kind === 'block' ? 'Visual Block' : 'Visual Directive'}
+          </div>
+          <div className="text-sm font-semibold text-[#1D1D1F]">{parsed.title}</div>
+          {visualId && (
+            <div className="font-mono text-[10px] text-[#86868B]">{visualId}</div>
+          )}
+          {parsed.description && (
+            <p
+              dir="auto"
+              className="mx-auto max-w-lg whitespace-pre-line text-xs leading-relaxed text-[#424245]"
+            >
+              {renderInline(parsed.description.replace(/\n+/g, ' '), `${keyPrefix}-desc`)}
+            </p>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <figure className="w-full rounded-2xl border border-black/[0.08] bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="flex min-h-[120px] w-full items-center justify-center overflow-hidden rounded-xl bg-[#FBFBFD] px-3 py-4">
+          {body}
+        </div>
+        <figcaption
+          dir="auto"
+          className="mt-2.5 flex flex-wrap items-center gap-2 px-1 text-xs text-[#6E6E73]"
+        >
+          <span className="font-semibold text-[#1D1D1F]">{parsed.title}</span>
+          <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide">
+            {parsed.kind === 'block' ? 'visual' : parsed.kind}
+          </span>
+        </figcaption>
+      </figure>
+    );
+  };
+
+  const renderCenterVisual = (parsed: ParsedVisual, keyPrefix: string): React.ReactNode => (
+    <div
+      key={`center-${keyPrefix}`}
+      data-layout-align="center"
+      className="my-5 flex w-full justify-center"
+    >
+      {renderVisualFigure(parsed, keyPrefix)}
+    </div>
+  );
+
+  const renderRightStickyRow = (
+    paragraphs: string[],
+    parsed: ParsedVisual,
+    keyPrefix: string,
+  ): React.ReactNode => (
+    <div
+      key={`sticky-row-${keyPrefix}`}
+      className="my-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start"
+    >
+      <div className="min-w-0 space-y-3">
+        {paragraphs.map((para, idx) => (
+          <p
+            key={`sticky-p-${keyPrefix}-${idx}`}
+            dir="auto"
+            className="my-3 text-[15px] leading-[1.7] text-[#1D1D1F]"
+          >
+            {renderInline(para, `sticky-inline-${keyPrefix}-${idx}`)}
+          </p>
+        ))}
+      </div>
+      <aside
+        data-layout-align="right-sticky"
+        className="lg:sticky lg:top-24 w-full min-w-0"
+      >
+        {renderVisualFigure(parsed, keyPrefix)}
+      </aside>
+    </div>
+  );
 
   while (i < lines.length) {
     const line = lines[i];
@@ -236,6 +530,22 @@ export const MarkdownContent: React.FC<{ markdown: string; className?: string }>
           <code>{codeLines.join('\n')}</code>
         </pre>,
       );
+      continue;
+    }
+
+    // Layout-directed visual blocks / media lines (New #6 editorial layout)
+    const parsedVisual = parseVisualAt(lines, i);
+    if (parsedVisual) {
+      if (isRightStickyVisual(parsedVisual)) {
+        const collected = collectFollowingParagraphs(lines, parsedVisual.nextIndex);
+        elements.push(
+          renderRightStickyRow(collected.paragraphs, parsedVisual, `${i}`),
+        );
+        i = collected.nextIndex;
+        continue;
+      }
+      elements.push(renderCenterVisual(parsedVisual, `${i}`));
+      i = parsedVisual.nextIndex;
       continue;
     }
 
@@ -464,6 +774,25 @@ export const MarkdownContent: React.FC<{ markdown: string; className?: string }>
       paraLines.push(line);
       i += 1;
     }
+
+    // Pair a preceding explanatory paragraph with an immediately following
+    // right-sticky visual directive (vertical editorial / Long PowerPoint row).
+    let peek = i;
+    while (peek < lines.length && lines[peek].trim() === '') peek += 1;
+    const peekVisual = peek < lines.length ? parseVisualAt(lines, peek) : null;
+    if (peekVisual && isRightStickyVisual(peekVisual)) {
+      const rest = collectFollowingParagraphs(lines, peekVisual.nextIndex);
+      elements.push(
+        renderRightStickyRow(
+          [paraLines.join(' '), ...rest.paragraphs],
+          peekVisual,
+          `${i}`,
+        ),
+      );
+      i = rest.nextIndex;
+      continue;
+    }
+
     elements.push(
       <p
         key={`p-${i}`}

@@ -5,3 +5,4 @@ export * from './router.js';
 export * from './search.js';
 export * from './stt-manager.js';
 export * from './live-duplex.js';
+export * from './sycophancy-audit.js';

@@ -47,6 +47,9 @@ export {
   type EvaluateSandboxedCodeRequest,
 } from './plugins/code-lab.js';
 
+export * from './plugins/three-telemetry.js';
+export * from './plugins/interactive-schema.js';
+
 export {
   buildBlenderHeadlessCommand,
   compileBlenderAssetScript,

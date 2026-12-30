@@ -11,8 +11,16 @@
       "label": "Left Ventricle (LV)",
       "shape": "ellipsoid",
       "color": "#c84b4b",
-      "center": [-0.35, -0.35, 0.1],
-      "size": [0.55, 0.85, 0.52],
+      "center": [
+        -0.35,
+        -0.35,
+        0.1
+      ],
+      "size": [
+        0.55,
+        0.85,
+        0.52
+      ],
       "pulseGroup": "ventricles",
       "description": "Thick-walled systemic pumping chamber generating peak systolic pressure >120 mmHg."
     },
@@ -21,8 +29,16 @@
       "label": "Right Ventricle (RV)",
       "shape": "ellipsoid",
       "color": "#b4536b",
-      "center": [0.38, -0.3, 0.25],
-      "size": [0.48, 0.78, 0.44],
+      "center": [
+        0.38,
+        -0.3,
+        0.25
+      ],
+      "size": [
+        0.48,
+        0.78,
+        0.44
+      ],
       "pulseGroup": "ventricles",
       "description": "Crescentic low-pressure chamber ejecting venous blood into the pulmonary trunk."
     },
@@ -31,8 +47,16 @@
       "label": "Left Atrium (LA)",
       "shape": "ellipsoid",
       "color": "#d6685a",
-      "center": [-0.38, 0.48, -0.15],
-      "size": [0.42, 0.38, 0.4],
+      "center": [
+        -0.38,
+        0.48,
+        -0.15
+      ],
+      "size": [
+        0.42,
+        0.38,
+        0.4
+      ],
       "pulseGroup": "atria",
       "description": "Receives oxygenated blood from the four pulmonary veins and empties via the mitral valve."
     },
@@ -41,8 +65,16 @@
       "label": "Right Atrium (RA)",
       "shape": "ellipsoid",
       "color": "#5b7fb5",
-      "center": [0.45, 0.46, 0.05],
-      "size": [0.42, 0.4, 0.38],
+      "center": [
+        0.45,
+        0.46,
+        0.05
+      ],
+      "size": [
+        0.42,
+        0.4,
+        0.38
+      ],
       "pulseGroup": "atria",
       "description": "Receives systemic venous return from SVC/IVC and coronary sinus."
     },
@@ -51,8 +83,16 @@
       "label": "Mitral (Bicuspid) Valve",
       "shape": "valve_ring",
       "color": "#e5c158",
-      "center": [-0.36, 0.1, 0.02],
-      "size": [0.26, 0.08, 0.26],
+      "center": [
+        -0.36,
+        0.1,
+        0.02
+      ],
+      "size": [
+        0.26,
+        0.08,
+        0.26
+      ],
       "pulseGroup": "static",
       "interior": true,
       "description": "Snaps shut at onset of LV systole (S1) to prevent regurgitation into the left atrium."
@@ -62,8 +102,16 @@
       "label": "Aortic Semilunar Valve",
       "shape": "valve_ring",
       "color": "#f0d36e",
-      "center": [-0.12, 0.22, 0.12],
-      "size": [0.22, 0.08, 0.22],
+      "center": [
+        -0.12,
+        0.22,
+        0.12
+      ],
+      "size": [
+        0.22,
+        0.08,
+        0.22
+      ],
       "pulseGroup": "static",
       "interior": true,
       "description": "Opens when LV pressure exceeds aortic diastolic pressure; closes at end-systole (S2)."
@@ -73,8 +121,16 @@
       "label": "Ascending Aorta & Arch",
       "shape": "torus_arc",
       "color": "#d94f4f",
-      "center": [-0.05, 0.72, 0.05],
-      "size": [0.45, 0.55, 0.22],
+      "center": [
+        -0.05,
+        0.72,
+        0.05
+      ],
+      "size": [
+        0.45,
+        0.55,
+        0.22
+      ],
       "pulseGroup": "vessels",
       "description": "Elastic conduit buffering pulsatile LV ejection (Windkessel effect)."
     },
@@ -83,10 +139,104 @@
       "label": "Left Anterior Descending (LAD) Artery",
       "shape": "tube",
       "color": "#e83b3b",
-      "center": [0.02, -0.18, 0.52],
-      "size": [0.07, 0.9, 0.07],
+      "center": [
+        0.02,
+        -0.18,
+        0.52
+      ],
+      "size": [
+        0.07,
+        0.9,
+        0.07
+      ],
       "pulseGroup": "vessels",
       "description": "Supplies anterior LV wall and anterior two-thirds of the interventricular septum."
+    }
+  ],
+  "telemetryPreset": "heart_ecg_wiggers",
+  "telemetryChannels": [
+    {
+      "id": "ecg_lead_ii",
+      "label": "ECG Lead II",
+      "unit": "mV",
+      "color": "#34d399",
+      "min": -0.4,
+      "max": 1.4,
+      "waveform": "ecg_lead_ii",
+      "phaseMarkers": [
+        {
+          "phase": 0.125,
+          "label": "P Wave",
+          "color": "#34d399"
+        },
+        {
+          "phase": 0.205,
+          "label": "Q",
+          "color": "#34d399"
+        },
+        {
+          "phase": 0.232,
+          "label": "R",
+          "color": "#34d399"
+        },
+        {
+          "phase": 0.262,
+          "label": "S",
+          "color": "#34d399"
+        },
+        {
+          "phase": 0.565,
+          "label": "T Wave",
+          "color": "#34d399"
+        }
+      ]
+    },
+    {
+      "id": "lv_pressure",
+      "label": "LV Pressure (Wiggers)",
+      "unit": "mmHg",
+      "color": "#f87171",
+      "min": 0,
+      "max": 135,
+      "waveform": "lv_pressure_mmhg",
+      "phaseMarkers": [
+        {
+          "phase": 0.24,
+          "label": "Aortic Opens",
+          "color": "#f87171"
+        },
+        {
+          "phase": 0.38,
+          "label": "Peak Systole",
+          "color": "#f87171"
+        },
+        {
+          "phase": 0.54,
+          "label": "Aortic Closes",
+          "color": "#f87171"
+        }
+      ]
+    },
+    {
+      "id": "lv_volume",
+      "label": "LV Volume (Wiggers)",
+      "unit": "mL",
+      "color": "#38bdf8",
+      "min": 45,
+      "max": 135,
+      "waveform": "lv_volume_ml",
+      "phaseMarkers": [
+        {
+          "phase": 0.14,
+          "label": "EDV (Atrial Kick)",
+          "color": "#38bdf8"
+        },
+        {
+          "phase": 0.52,
+          "label": "ESV",
+          "color": "#38bdf8"
+        }
+      ]
     }
   ]
 }

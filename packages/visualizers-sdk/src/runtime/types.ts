@@ -1,4 +1,13 @@
 import type * as THREE from 'three';
+import type { TelemetryChannel, TelemetryPresetId } from '../plugins/three-telemetry.js';
+
+export type TelemetryPreset = TelemetryPresetId;
+export type {
+  TelemetryChannel,
+  TelemetryPhaseMarker,
+  TelemetryPresetId,
+  TelemetryWaveformKind,
+} from '../plugins/three-telemetry.js';
 
 export type RenderMode = 'studio' | 'xray' | 'wireframe';
 export type BackdropTheme = 'dark' | 'light';
@@ -34,6 +43,10 @@ export interface ScenePayload {
   animationKind?: AnimationKind;
   cutawayEnabled?: boolean;
   parts?: ScenePartMeta[];
+  /** Optional synced left-side telemetry preset id (auto-resolves for heart / drone). */
+  telemetryPreset?: TelemetryPreset;
+  /** Optional explicit telemetry channel definitions (override preset channels). */
+  telemetryChannels?: TelemetryChannel[];
 }
 
 export interface ManagedPart {
