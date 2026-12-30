@@ -6,19 +6,22 @@
 
 <p align="center">
   <strong>Local-first, offline-capable, AI-first desktop learning super-app built so humans can learn fast enough to keep up with AI.</strong><br/>
-  <sub>Alpha <code>v0.0.0</code> · Licensed under <a href="LICENSE">MIT + NO CLAUDE (MITNC-1.0)</a> · <a href="https://github.com/2Rivers-Technologies/socrates/releases/latest">Download macOS / Windows / Linux</a></sub>
+  <sub>Alpha <code>v0.0.0</code> · Licensed under <a href="LICENSE">MIT + NO CLAUDE (MITNC-1.0)</a> · <a href="https://github.com/2Rivers-Technologies/socrates/releases/tag/v0.0.0">Download macOS / Windows / Linux</a></sub>
 </p>
 
 > *"Simplicity is the ultimate sophistication."* Apple-like clarity on the surface; a relentlessly modular, source-grounded learning engine underneath.
 
 ## Download Alpha (`v0.0.0`)
 
-Grab the installer for your OS from [**GitHub Releases**](https://github.com/2Rivers-Technologies/socrates/releases/latest):
-- **macOS (Apple Silicon `arm64` / Intel `x64`):** Download the `.dmg`, drag **Socrates.app** to **Applications**, and (since the alpha is unsigned) run once in Terminal:
-  ```bash
-  xattr -cr /Applications/Socrates.app
-  ```
-- **Windows:** `.exe` installer · **Linux:** `.AppImage` / `.deb` / `.pacman`
+Grab the installer for your OS from [**GitHub Releases (`v0.0.0`)**](https://github.com/2Rivers-Technologies/socrates/releases/tag/v0.0.0):
+- **macOS (Apple Silicon M1–M4):** [Socrates-0.0.0-arm64.dmg](https://github.com/2Rivers-Technologies/socrates/releases/download/v0.0.0/Socrates-0.0.0-arm64.dmg)
+- **macOS (Intel):** [Socrates-0.0.0.dmg](https://github.com/2Rivers-Technologies/socrates/releases/download/v0.0.0/Socrates-0.0.0.dmg)
+  - Drag **Socrates.app** to **Applications**, then (since the alpha is unsigned) run once in Terminal:
+    ```bash
+    xattr -cr /Applications/Socrates.app
+    ```
+- **Windows:** [Socrates-Setup-0.0.0.exe](https://github.com/2Rivers-Technologies/socrates/releases/download/v0.0.0/Socrates-Setup-0.0.0.exe)
+- **Linux:** `.AppImage` / `.deb` / `.pacman` on the [release page](https://github.com/2Rivers-Technologies/socrates/releases/tag/v0.0.0)
 
 ## Why Socrates Exists
 
@@ -60,8 +63,8 @@ socrates/
 
 ## Status
 
-**Alpha `v0.0.0` (M3.5 Wave 2 Shipped — 2026-12-30).**
-28/28 test suites (257 tests) passing across Core Engine, Pedagogy, Providers, Visualizers SDK, Media Director, and Electron Desktop. Includes offline MathML LaTeX, Interactive Function Curve Editor & Causal SVG Sliders, 3D WebGL2 PBR Heart (all 4 valves + synced ECG/Wiggers telemetry + Point Quiz) & Drone CAD, FSRS-6 + 3-session consolidation, Per-Vertical GRU-DKT, Learning Patterns & IQ Bayesian Priors, Private Course Files, and TTM Course Authoring Studio.
+**Alpha `v0.0.0` (M3.5 Wave 2 + Security Hardening Shipped — 2026-12-30).**
+34/34 test suites (314 tests) passing across Core Engine, Pedagogy, Providers, Visualizers SDK, Media Director, and Electron Desktop. Includes offline MathML LaTeX, Interactive Function Curve Editor & Causal SVG Sliders, 3D WebGL2 PBR Heart (all 4 valves + synced ECG/Wiggers telemetry + Point Quiz) & Drone CAD, FSRS-6 + 3-session consolidation, Per-Vertical GRU-DKT, Learning Patterns & IQ Bayesian Priors, Private Course Files, and TTM Course Authoring Studio.
 
 ## Quick Verification & Dev
 

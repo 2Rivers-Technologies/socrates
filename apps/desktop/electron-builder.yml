@@ -14,6 +14,8 @@ directories:
   output: dist
   buildResources: build
 
+afterPack: scripts/after-pack.mjs
+
 asar: true
 files:
   - out/**/*
@@ -31,8 +33,8 @@ asarUnpack:
 extraResources:
   - from: build/icon.png
     to: icon.png
-  - from: ../../packages/core/dist
-    to: core/dist
+  - from: out/core
+    to: core
   - from: ../../packages/core/migrations
     to: core/migrations
   - from: ../../packages/core/starter-packs

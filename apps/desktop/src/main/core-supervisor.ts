@@ -49,6 +49,8 @@ export function resolveCoreEntryPath(isPackaged: boolean): string {
 
   const candidates: string[] = [];
   if (isPackaged && typeof process.resourcesPath === 'string') {
+    // Self-contained bundled Core Engine (preferred — works under ELECTRON_RUN_AS_NODE=1 without ASAR)
+    candidates.push(path.join(process.resourcesPath, 'core', 'dist', 'daemon', 'main.js'));
     candidates.push(
       path.join(
         process.resourcesPath,
@@ -61,7 +63,6 @@ export function resolveCoreEntryPath(isPackaged: boolean): string {
         'main.js',
       ),
     );
-    candidates.push(path.join(process.resourcesPath, 'core', 'dist', 'daemon', 'main.js'));
     candidates.push(path.join(process.resourcesPath, 'core', 'daemon', 'main.js'));
     candidates.push(path.join(process.resourcesPath, 'packages', 'core', 'dist', 'daemon', 'main.js'));
   }
@@ -102,6 +103,7 @@ export function resolveCoreNodeExec(
 export function buildCleanCoreEnv(
   useElectronAsNode: boolean,
   ipcAuthStdin = false,
+  nativeNodeModulesDir?: string,
 ): NodeJS.ProcessEnv {
   const cleanEnv: NodeJS.ProcessEnv = {};
   for (const key of SAFE_ENV_KEYS) {
@@ -115,6 +117,9 @@ export function buildCleanCoreEnv(
   }
   if (ipcAuthStdin) {
     cleanEnv.SOCRATES_IPC_AUTH_STDIN = '1';
+  }
+  if (nativeNodeModulesDir && nativeNodeModulesDir.length > 0) {
+    cleanEnv.SOCRATES_NATIVE_NODE_MODULES = nativeNodeModulesDir;
   }
   return cleanEnv;
 }
@@ -168,9 +173,14 @@ export class CoreSupervisor {
       args.push('--socket-path', this.requestedSocketPath);
     }
 
+    const nativeNodeModulesDir =
+      this.isPackaged && typeof process.resourcesPath === 'string'
+        ? path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules')
+        : undefined;
+
     const child = spawn(nodeExec, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: buildCleanCoreEnv(useElectronAsNode, true),
+      env: buildCleanCoreEnv(useElectronAsNode, true, nativeNodeModulesDir),
       windowsHide: true,
     });
     this.child = child;

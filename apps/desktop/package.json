@@ -11,7 +11,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "electron-vite build",
+    "build": "electron-vite build && node scripts/bundle-core.mjs",
     "preview": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "package:mac": "electron-builder --config electron-builder.yml --mac --publish never"

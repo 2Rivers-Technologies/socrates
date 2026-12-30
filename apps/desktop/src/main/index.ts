@@ -942,7 +942,18 @@ if (hasSingleInstanceLock) {
         }
       });
     } catch (err) {
-      console.error('[Socrates] Fatal startup error:', err);
+      const detail = err instanceof Error ? err.stack ?? err.message : String(err);
+      console.error('[Socrates] Fatal startup error:', detail);
+      if (!isSmokeTest) {
+        try {
+          dialog.showErrorBox(
+            'Socrates Failed to Start',
+            `Socrates encountered a fatal startup error:\n\n${detail}`,
+          );
+        } catch {
+          // Ignore if dialog cannot be shown during early boot
+        }
+      }
       await shutdownCleanly();
       app.exit(1);
     }
