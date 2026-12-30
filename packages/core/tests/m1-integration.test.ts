@@ -18,6 +18,9 @@ function makeTempDir(prefix = 'soc-m1-'): string {
 }
 
 function makeShortSocketPath(label: string): string {
+  if (process.platform === 'win32') {
+    return `\\\\.\\pipe\\socrates-m1-${label}-${Math.random().toString(36).slice(2, 10)}`;
+  }
   const sockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'm1-'));
   tempPathsToClean.push(sockDir);
   const sockPath = path.join(sockDir, `${label}.sock`);

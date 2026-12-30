@@ -30,6 +30,9 @@ function makeTempDir(prefix = 'soc-test-'): string {
 }
 
 function makeShortSocketPath(label: string): string {
+  if (process.platform === 'win32') {
+    return `\\\\.\\pipe\\socrates-${label}-${Math.random().toString(36).slice(2, 10)}`;
+  }
   const sockDir = fs.mkdtempSync(path.join(os.tmpdir(), 's-'));
   tempPathsToClean.push(sockDir);
   const sockPath = path.join(sockDir, `${label}.sock`);
@@ -457,8 +460,8 @@ describe('@socrates/core daemon & SQLite single-writer kernel', () => {
 
     childC.kill('SIGKILL');
     const exitC = await waitForExit(childC);
-    expect(exitC.signal).toBe('SIGKILL');
     if (process.platform !== 'win32') {
+      expect(exitC.signal).toBe('SIGKILL');
       expect(fs.existsSync(sockC)).toBe(true);
     }
 
