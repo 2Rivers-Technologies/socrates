@@ -1,9 +1,9 @@
 {
   "name": "socrates",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
-  "description": "Socrates — Open-source (MIT), local-first, AI-first desktop learning super-app",
-  "license": "MIT",
+  "description": "Socrates — Local-first, AI-first desktop learning super-app (MITNC-1.0)",
+  "license": "LicenseRef-MITNC-1.0",
   "workspaces": [
     "packages/*",
     "apps/*"

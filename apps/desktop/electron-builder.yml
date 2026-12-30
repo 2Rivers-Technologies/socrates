@@ -1,6 +1,6 @@
 appId: co.tworivers.socrates
 productName: Socrates
-copyright: "Copyright © TwoRivers Technologies (MIT License)"
+copyright: "Copyright © 2026 TwoRivers Technologies (MIT + NO CLAUDE License / MITNC-1.0)"
 
 directories:
   output: dist
@@ -21,6 +21,8 @@ asarUnpack:
   - "**/packages/core/starter-packs/**"
 
 extraResources:
+  - from: build/icon.png
+    to: icon.png
   - from: ../../packages/core/dist
     to: core/dist
   - from: ../../packages/core/migrations

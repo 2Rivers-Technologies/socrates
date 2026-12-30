@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   app,
@@ -5,9 +6,11 @@ import {
   ipcMain,
   Menu,
   MessageChannelMain,
+  nativeImage,
   safeStorage,
   WebContentsView,
   type MenuItemConstructorOptions,
+  type NativeImage,
   type WebContents,
 } from 'electron';
 import { z } from 'zod';
@@ -26,6 +29,26 @@ const explicitDataDir = process.env.SOCRATES_DATA_DIR;
 const explicitSocketPath = process.env.SOCRATES_SOCKET_PATH;
 
 app.setName('Socrates');
+
+function resolveAppIcon(): NativeImage | undefined {
+  const candidates = [
+    ...(app.isPackaged && typeof process.resourcesPath === 'string'
+      ? [path.join(process.resourcesPath, 'icon.png')]
+      : []),
+    path.resolve(__dirname, '../../build/icon.png'),
+    path.resolve(process.cwd(), 'apps/desktop/build/icon.png'),
+    path.resolve(process.cwd(), 'build/icon.png'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) {
+        return img;
+      }
+    }
+  }
+  return undefined;
+}
 
 function installApplicationMenu(): void {
   if (process.platform !== 'darwin') {
@@ -272,7 +295,7 @@ function configureRendererCsp(win: BrowserWindow): void {
   });
 }
 
-function createMainWindow(): BrowserWindow {
+function createMainWindow(appIcon?: NativeImage): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -280,6 +303,7 @@ function createMainWindow(): BrowserWindow {
     minHeight: 620,
     show: !isSmokeTest,
     title: 'Socrates',
+    ...(appIcon ? { icon: appIcon } : {}),
     backgroundColor: '#FBFBFD',
     webPreferences: {
       contextIsolation: true,
@@ -508,10 +532,14 @@ app.on('before-quit', (event) => {
 if (hasSingleInstanceLock) {
   void app.whenReady().then(async () => {
     try {
+      const appIcon = resolveAppIcon();
+      if (process.platform === 'darwin' && appIcon) {
+        app.dock?.setIcon(appIcon);
+      }
       app.setAboutPanelOptions({
         applicationName: 'Socrates',
         applicationVersion: app.getVersion(),
-        copyright: 'Copyright © TwoRivers Technologies (MIT)',
+        copyright: 'Copyright © 2026 TwoRivers Technologies (MIT + NO CLAUDE / MITNC-1.0)',
       });
       installApplicationMenu();
 
@@ -531,7 +559,7 @@ if (hasSingleInstanceLock) {
       await syncUnlockedSecretsToCore();
 
       registerIpcHandlers(dataDir);
-      mainWindow = createMainWindow();
+      mainWindow = createMainWindow(appIcon);
 
       if (isSmokeTest) {
         mainWindow.webContents.once('did-finish-load', () => {
@@ -543,7 +571,7 @@ if (hasSingleInstanceLock) {
 
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) {
-          mainWindow = createMainWindow();
+          mainWindow = createMainWindow(appIcon);
         }
       });
     } catch (err) {
