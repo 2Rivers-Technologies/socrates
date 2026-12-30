@@ -45,6 +45,19 @@ export function resolveCoreEntryPath(isPackaged: boolean): string {
 
   const candidates: string[] = [];
   if (isPackaged && typeof process.resourcesPath === 'string') {
+    candidates.push(
+      path.join(
+        process.resourcesPath,
+        'app.asar.unpacked',
+        'node_modules',
+        '@socrates',
+        'core',
+        'dist',
+        'daemon',
+        'main.js',
+      ),
+    );
+    candidates.push(path.join(process.resourcesPath, 'core', 'dist', 'daemon', 'main.js'));
     candidates.push(path.join(process.resourcesPath, 'core', 'daemon', 'main.js'));
     candidates.push(path.join(process.resourcesPath, 'packages', 'core', 'dist', 'daemon', 'main.js'));
   }

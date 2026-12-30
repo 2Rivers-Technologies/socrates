@@ -99,7 +99,7 @@
     },
     {
       "id": "aortic-valve",
-      "label": "Aortic Valve (S2)",
+      "label": "Aortic Valve (A2)",
       "shape": "valve_ring",
       "color": "#f0d36e",
       "center": [
@@ -114,7 +114,45 @@
       ],
       "pulseGroup": "static",
       "interior": true,
-      "description": "Opens once LV pressure exceeds aortic diastolic pressure; closes at end-systole (S2)."
+      "description": "Opens once LV pressure exceeds aortic diastolic pressure; closes at end-systole (A2 component of S2)."
+    },
+    {
+      "id": "tricuspid-valve",
+      "label": "Tricuspid Valve (S1)",
+      "shape": "valve_ring",
+      "color": "#e5cfa5",
+      "center": [
+        -0.33,
+        0.04,
+        0.06
+      ],
+      "size": [
+        0.26,
+        0.08,
+        0.26
+      ],
+      "pulseGroup": "valve_av",
+      "interior": true,
+      "description": "Three-leaflet right AV valve regulating RA-to-RV venous inflow and closing with the mitral valve at S1."
+    },
+    {
+      "id": "pulmonary-valve",
+      "label": "Pulmonary Valve (P2)",
+      "shape": "valve_ring",
+      "color": "#d8e4f2",
+      "center": [
+        -0.08,
+        0.24,
+        0.28
+      ],
+      "size": [
+        0.21,
+        0.08,
+        0.21
+      ],
+      "pulseGroup": "valve_semi",
+      "interior": true,
+      "description": "Three semilunar cusps at the RV infundibulum opening into the pulmonary trunk during systole and closing slightly after A2 (physiological S2 split)."
     },
     {
       "id": "aortic-arch",

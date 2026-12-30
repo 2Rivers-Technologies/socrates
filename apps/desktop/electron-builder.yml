@@ -15,22 +15,26 @@ files:
 
 asarUnpack:
   - "**/node_modules/better-sqlite3/**"
+  - "**/node_modules/@socrates/**"
   - "**/packages/core/dist/**"
   - "**/packages/core/migrations/**"
+  - "**/packages/core/starter-packs/**"
 
 extraResources:
   - from: ../../packages/core/dist
     to: core/dist
   - from: ../../packages/core/migrations
     to: core/migrations
+  - from: ../../packages/core/starter-packs
+    to: core/starter-packs
 
 mac:
   category: public.app-category.education
   hardenedRuntime: true
   gatekeeperAssess: false
-  # Notarization activates automatically when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD,
-  # and APPLE_TEAM_ID are provided in CI environment variables.
-  notarize: true
+  # Flip to true (or pass -c.mac.notarize=true in CI) once Apple Developer ID secrets
+  # (CSC_LINK, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID) are configured.
+  notarize: false
   # Recommended entitlements (build/entitlements.mac.plist):
   #   - com.apple.security.cs.allow-jit (WASM / Pyodide / Three.js)
   #   - com.apple.security.cs.allow-unsigned-executable-memory

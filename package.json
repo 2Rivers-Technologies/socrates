@@ -19,6 +19,7 @@
     "build:core": "npm --workspace @socrates/core run build",
     "build:desktop": "npm --workspace @socrates/desktop run build",
     "build": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:media && npm run build:core && npm run build:desktop",
+    "package:mac": "npm run build && npm --workspace @socrates/desktop run package:mac",
     "typecheck": "npm run build:contracts && npm run build:providers && npm run build:pedagogy && npm run build:visualizers && npm run build:media && npm --workspace @socrates/core run typecheck && npm --workspace @socrates/desktop run typecheck",
     "test:unit": "vitest run",
     "test:smoke": "node apps/desktop/scripts/smoke-test.mjs",

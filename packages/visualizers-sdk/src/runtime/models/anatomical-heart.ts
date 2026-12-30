@@ -1121,6 +1121,42 @@ export function buildAnatomicalHeartScene(
     );
   }
 
+  // 12. PULMONARY SEMILUNAR VALVE (RV Infundibulum -> Pulmonary Trunk Root)
+  {
+    const info = lookupMeta(
+      'pulmonary-valve',
+      ['pulmonary_valve', 'pulmonic_valve', 'pulmonary_semilunar_valve'],
+      'Pulmonary Semilunar Valve',
+      '#d8e4f2',
+      'Three semilunar cusps at the RV outflow tract (infundibulum) opening during ventricular systole into the pulmonary trunk and closing slightly after the aortic valve (P2 component of S2).',
+    );
+    const built = buildValveAssembly({
+      cusps: 3,
+      radius: 0.155,
+      position: new THREE.Vector3(-0.08, 0.24, 0.28),
+      rotation: new THREE.Euler(0.14, 0.0, -0.32),
+      valveMat,
+    });
+    registerPart(
+      info,
+      built.group,
+      new THREE.Vector3(-0.16, 0.36, 0.62),
+      new THREE.Vector3(0, 0, 0),
+      true,
+      'valve_semi',
+      (phase) => {
+        // Opens during RV systolic ejection and closes slightly after A2 (physiological S2 split)
+        const openAmt =
+          phase >= 0.20 && phase <= 0.48
+            ? Math.sin(((phase - 0.20) / 0.28) * Math.PI)
+            : 0.02;
+        for (const pivot of built.leafletPivots) {
+          pivot.rotation.z = -openAmt * 0.85;
+        }
+      },
+    );
+  }
+
   return {
     root,
     parts: managedParts,
