@@ -1,8 +1,24 @@
-# Socrates
+<p align="center">
+  <img src="assets/socrates-logo.png" alt="Socrates Logo" width="160" />
+</p>
 
-**An open-source (MIT), local-first, AI-first desktop learning super-app built so humans can learn fast enough to keep up with AI.**
+<h1 align="center">Socrates</h1>
+
+<p align="center">
+  <strong>Local-first, offline-capable, AI-first desktop learning super-app built so humans can learn fast enough to keep up with AI.</strong><br/>
+  <sub>Alpha <code>v0.0.0</code> · Licensed under <a href="LICENSE">MIT + NO CLAUDE (MITNC-1.0)</a> · <a href="https://github.com/2Rivers-Technologies/socrates/releases/latest">Download macOS / Windows / Linux</a></sub>
+</p>
 
 > *"Simplicity is the ultimate sophistication."* Apple-like clarity on the surface; a relentlessly modular, source-grounded learning engine underneath.
+
+## Download Alpha (`v0.0.0`)
+
+Grab the installer for your OS from [**GitHub Releases**](https://github.com/2Rivers-Technologies/socrates/releases/latest):
+- **macOS (Apple Silicon `arm64` / Intel `x64`):** Download the `.dmg`, drag **Socrates.app** to **Applications**, and (since the alpha is unsigned) run once in Terminal:
+  ```bash
+  xattr -cr /Applications/Socrates.app
+  ```
+- **Windows:** `.exe` installer · **Linux:** `.AppImage` / `.deb` / `.pacman`
 
 ## Why Socrates Exists
 
@@ -44,15 +60,18 @@ socrates/
 
 ## Status
 
-**Scaffolded & Architecture Locked (2026-12-17).**
-The SQLite schema (`packages/core/migrations/0001_init.sql`) is live-verified against `sqlite3`. Next up: **Milestone 1 (Playable Alpha)**.
+**Alpha `v0.0.0` (M3.5 Wave 2 Shipped — 2026-12-30).**
+28/28 test suites (257 tests) passing across Core Engine, Pedagogy, Providers, Visualizers SDK, Media Director, and Electron Desktop. Includes offline MathML LaTeX, Interactive Function Curve Editor & Causal SVG Sliders, 3D WebGL2 PBR Heart (all 4 valves + synced ECG/Wiggers telemetry + Point Quiz) & Drone CAD, FSRS-6 + 3-session consolidation, Per-Vertical GRU-DKT, Learning Patterns & IQ Bayesian Priors, Private Course Files, and TTM Course Authoring Studio.
 
-## Quick Verification
+## Quick Verification & Dev
 
 ```bash
-bash packages/core/tests/verify-schema.sh
+npm install
+npm run verify:schema
+npm test
+npm run dev
 ```
 
-## Licence
+## License
 
-MIT — Copyright (c) 2026 TwoRivers Technologies.
+**MIT + NO CLAUDE License (`MITNC-1.0`)** — see [LICENSE](LICENSE). Copyright (c) 2026 TwoRivers Technologies (Adria Cot).
