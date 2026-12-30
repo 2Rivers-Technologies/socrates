@@ -3,6 +3,12 @@ productName: Socrates
 electronVersion: "45.8.1"
 copyright: "Copyright © 2026 TwoRivers Technologies (MIT + NO CLAUDE License / MITNC-1.0)"
 
+publish:
+  - provider: github
+    owner: 2Rivers-Technologies
+    repo: socrates
+    releaseType: prerelease
+
 directories:
   output: dist
   buildResources: build
@@ -35,14 +41,11 @@ mac:
   category: public.app-category.education
   hardenedRuntime: true
   gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   # Flip to true (or pass -c.mac.notarize=true in CI) once Apple Developer ID secrets
   # (CSC_LINK, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID) are configured.
   notarize: false
-  # Recommended entitlements (build/entitlements.mac.plist):
-  #   - com.apple.security.cs.allow-jit (WASM / Pyodide / Three.js)
-  #   - com.apple.security.cs.allow-unsigned-executable-memory
-  #   - com.apple.security.device.camera (Continuity Camera / Phone-over-Paper)
-  #   - com.apple.security.device.audio-input (Live Voice Tutor & Local STT)
   extendInfo:
     NSCameraUsageDescription: "Socrates uses the camera (including Continuity Camera) to capture handwritten paper notes and diagrams for coaching."
     NSMicrophoneUsageDescription: "Socrates uses the microphone for local voice thinking fields, Presentation Defense, and optional Live Voice tutoring."
@@ -59,7 +62,7 @@ mac:
 linux:
   category: Education
   maintainer: "TwoRivers Technologies <oss@tworivers.co>"
-  synopsis: "Open-source (MIT), local-first, AI-first learning super-app"
+  synopsis: "Open-source (MITNC-1.0), local-first, AI-first learning super-app"
   target:
     - target: AppImage
       arch:

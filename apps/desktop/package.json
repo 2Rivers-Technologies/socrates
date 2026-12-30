@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "description": "Socrates — Local-first, AI-first desktop learning super-app",
   "author": "TwoRivers Technologies <oss@tworivers.co>",
+  "repository": "github:2Rivers-Technologies/socrates",
   "license": "LicenseRef-MITNC-1.0",
   "private": true,
   "type": "module",
@@ -13,7 +14,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "package:mac": "npx electron-builder --config electron-builder.yml --mac --publish never"
+    "package:mac": "electron-builder --config electron-builder.yml --mac --publish never"
   },
   "dependencies": {
     "@noble/hashes": "^2.5.0",
@@ -34,6 +35,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "45.8.1",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.5",

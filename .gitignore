@@ -1,7 +1,7 @@
 node_modules/
 dist/
 out/
-build/
+/build/
 .turbo/
 *.log
 *.sqlite
@@ -14,6 +14,7 @@ build/
 .env.*
 private/
 secrets.vault.enc
+secrets.keychain.enc
 .DS_Store
 coverage/
 packages/visualizers-sdk/src/plugins/three-cad-bundle.generated.ts
