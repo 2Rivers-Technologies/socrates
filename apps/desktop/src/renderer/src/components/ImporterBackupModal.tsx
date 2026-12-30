@@ -156,13 +156,23 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
   };
 
   const handleImportCourseFolder = async (): Promise<void> => {
-    if (!importFolderDir.trim()) return;
     setBusy(true);
     clearFeedback();
     try {
-      const res = await coreClient.call('courses.importFolder', {
-        sourceDir: importFolderDir.trim(),
-      });
+      const desktopApi = window.socratesDesktop;
+      if (!desktopApi?.importCourseFolder) {
+        throw new Error('Folder import requires the desktop native file picker.');
+      }
+      const res = (await desktopApi.importCourseFolder({
+        sourceDir: importFolderDir.trim() || undefined,
+      })) as {
+        cancelled?: boolean;
+        slug: string;
+        importedLessons: number;
+        importedConcepts: number;
+        importedQuestions: number;
+      };
+      if (res.cancelled) return;
       setStatusMsg(
         `Imported "${res.slug}" (${res.importedLessons} lessons, ${res.importedConcepts} concepts, ${res.importedQuestions} questions).`,
       );
@@ -175,14 +185,23 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
   };
 
   const handleExportCourseFolder = async (): Promise<void> => {
-    if (!exportCourseId || !exportTargetDir.trim()) return;
+    if (!exportCourseId) return;
     setBusy(true);
     clearFeedback();
     try {
-      const res = await coreClient.call('courses.exportFolder', {
+      const desktopApi = window.socratesDesktop;
+      if (!desktopApi?.exportCourseFolder) {
+        throw new Error('Folder export requires the desktop native file picker.');
+      }
+      const res = (await desktopApi.exportCourseFolder({
         courseId: exportCourseId,
-        targetDir: exportTargetDir.trim(),
-      });
+        targetDir: exportTargetDir.trim() || undefined,
+      })) as {
+        cancelled?: boolean;
+        fileCount: number;
+        exportedPath: string;
+      };
+      if (res.cancelled) return;
       setStatusMsg(
         `Exported shareable course core (${res.fileCount} files) to ${res.exportedPath}.`,
       );
@@ -194,13 +213,22 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
   };
 
   const handleRunBackup = async (): Promise<void> => {
-    if (!backupCloudDir.trim()) return;
     setBusy(true);
     clearFeedback();
     try {
-      const res = await coreClient.call('backup.runNow', {
-        targetCloudDir: backupCloudDir.trim(),
-      });
+      const desktopApi = window.socratesDesktop;
+      if (!desktopApi?.runBackupNow) {
+        throw new Error('Cloud backup requires the desktop native file picker.');
+      }
+      const res = (await desktopApi.runBackupNow({
+        targetCloudDir: backupCloudDir.trim() || undefined,
+      })) as {
+        cancelled?: boolean;
+        snapshotPath: string;
+        bytes: number;
+        durationMs: number;
+      };
+      if (res.cancelled) return;
       setStatusMsg(
         `Snapshot saved to ${res.snapshotPath} (${res.bytes.toLocaleString()} bytes in ${res.durationMs}ms).`,
       );
@@ -227,13 +255,17 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
   };
 
   const handleLintCourseDir = async (): Promise<void> => {
-    if (!lintDir.trim()) return;
     setBusy(true);
     clearFeedback();
     try {
-      const report = await coreClient.call('registry.lintCourseDir', {
-        courseDir: lintDir.trim(),
-      });
+      const desktopApi = window.socratesDesktop;
+      if (!desktopApi?.lintCourseDir) {
+        throw new Error('Course folder linting requires the desktop native file picker.');
+      }
+      const report = (await desktopApi.lintCourseDir({
+        courseDir: lintDir.trim() || undefined,
+      })) as unknown as RegistryLintReport & { cancelled?: boolean };
+      if (report.cancelled) return;
       setLintReport(report);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -532,7 +564,7 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
                   />
                   <button
                     type="button"
-                    disabled={busy || !importFolderDir.trim()}
+                    disabled={busy}
                     onClick={() => void handleImportCourseFolder()}
                     className="rounded-xl bg-[#1D1D1F] px-3.5 py-2 text-xs font-medium text-white hover:bg-black disabled:opacity-40 cursor-pointer"
                   >
@@ -569,7 +601,7 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
                     />
                     <button
                       type="button"
-                      disabled={busy || !exportCourseId || !exportTargetDir.trim()}
+                      disabled={busy || !exportCourseId}
                       onClick={() => void handleExportCourseFolder()}
                       className="rounded-xl bg-[#1D1D1F] px-3.5 py-2 text-xs font-medium text-white hover:bg-black disabled:opacity-40 cursor-pointer"
                     >
@@ -600,7 +632,7 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
                   />
                   <button
                     type="button"
-                    disabled={busy || !backupCloudDir.trim()}
+                    disabled={busy}
                     onClick={() => void handleRunBackup()}
                     className="rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-medium text-white hover:bg-[#0077ED] disabled:opacity-40 cursor-pointer"
                   >

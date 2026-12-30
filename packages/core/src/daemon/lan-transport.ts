@@ -83,6 +83,16 @@ export function validateLanEngineConfig(
   const normalizedUrl = parsed.toString().replace(/\/$/, '');
 
   if (config.mode === 'tailscale') {
+    const rejectPlaintext =
+      (config as { rejectPlaintext?: boolean }).rejectPlaintext !== false;
+    if (rejectPlaintext && (protocol === 'http:' || protocol === 'ws:')) {
+      return {
+        valid: false,
+        reason:
+          'Plaintext http:// and ws:// are rejected in tailscale mode when rejectPlaintext is enabled. Use https:// or wss://.',
+        normalizedUrl: null,
+      };
+    }
     if (!isValidTailscaleHost(parsed.hostname)) {
       return {
         valid: false,
@@ -93,7 +103,10 @@ export function validateLanEngineConfig(
     }
     return {
       valid: true,
-      reason: 'Valid Tailscale WireGuard-encrypted endpoint.',
+      reason:
+        protocol === 'https:' || protocol === 'wss:'
+          ? 'Valid TLS-encrypted Tailscale endpoint.'
+          : 'Valid Tailscale WireGuard-encrypted endpoint (rejectPlaintext explicitly disabled).',
       normalizedUrl,
     };
   }

@@ -373,6 +373,7 @@ describe('Wave 2A — Full M1 Integration over Live Core Daemon UDS', () => {
     const updatedSettings = await rpcCall<{
       mcpEnabled: boolean;
       mcpPort: number | null;
+      mcpAuthToken: string | null;
       roleSlots: Array<{ slot: string; customSystemPrompt: string | null }>;
     }>(socketPath, 'settings.update', {
       mcpEnabled: true,
@@ -384,15 +385,26 @@ describe('Wave 2A — Full M1 Integration over Live Core Daemon UDS', () => {
     expect(updatedSettings.ok).toBe(true);
     expect(updatedSettings.result?.mcpEnabled).toBe(true);
     expect(updatedSettings.result?.mcpPort).toBeTypeOf('number');
+    expect(updatedSettings.result?.mcpAuthToken).toMatch(/^[0-9a-f]{64}$/);
     expect(
       updatedSettings.result?.roleSlots.find((s) => s.slot === 'tutor_reasoning')
         ?.customSystemPrompt,
     ).toBe('Be ultra concise.');
 
-    // Verify live MCP port responds to tools/list
-    const mcpResp = await fetch(`http://127.0.0.1:${updatedSettings.result!.mcpPort}/`, {
+    // Verify live MCP port rejects unauthenticated requests and responds to authenticated tools/list
+    const unauthMcpResp = await fetch(`http://127.0.0.1:${updatedSettings.result!.mcpPort}/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'tools/list', params: {} }),
+    });
+    expect(unauthMcpResp.status).toBe(401);
+
+    const mcpResp = await fetch(`http://127.0.0.1:${updatedSettings.result!.mcpPort}/`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${updatedSettings.result!.mcpAuthToken!}`,
+      },
       body: JSON.stringify({ jsonrpc: '2.0', id: '1', method: 'tools/list', params: {} }),
     });
     expect(mcpResp.ok).toBe(true);

@@ -156,7 +156,10 @@ describe('#18 TTM Course Authoring Studio — deterministic offline path', () =>
   });
 
   it('publishes a course directory that passes privacy checks and installs cleanly', async () => {
-    const draft = await compileTtmCourseDraft(ttmInput);
+    const draft = await compileTtmCourseDraft({
+      ...ttmInput,
+      sources: ttmInput.sources.map((s) => ({ ...s, openLicensed: true })),
+    });
     const pkgDir = path.join(makeTempDir('socrates-ttm-pkg-'), 'ttm-physiology');
     const publishResult = publishTtmCourseDraftToDirectory(draft, pkgDir);
 

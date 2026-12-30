@@ -7,11 +7,19 @@
  * lifecycle & GPU-recovery logic runs inside real Electron Main AND in
  * deterministic headless Vitest unit tests.
  */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createCodeLabSrcdoc,
   createThreeCadSrcdoc,
   generateCspNonce,
 } from '@socrates/visualizers-sdk';
+
+export const VIZ_SANDBOX_PARTITION = 'viz-sandbox';
+
+const CURRENT_DIR =
+  typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_VIZ_PRELOAD_PATH = path.join(CURRENT_DIR, '../preload/viz-sandbox.cjs');
 
 export type Visualizer3dPlugin = 'three-cad' | 'code-lab';
 export type Visualizer3dTheme = 'light' | 'dark';
@@ -36,11 +44,30 @@ export interface MessageChannelPair {
 
 export type MessageChannelFactory = () => MessageChannelPair;
 
+export interface NavigationEventLike {
+  preventDefault(): void;
+}
+
+export interface SessionLike {
+  setPermissionRequestHandler(
+    handler:
+      | ((
+          webContents: unknown,
+          permission: string,
+          callback: (permissionGranted: boolean) => void,
+        ) => void)
+      | null,
+  ): void;
+  setPermissionCheckHandler(handler: (() => boolean) | null): void;
+}
+
 export interface WebContentsLike {
   loadURL(url: string): Promise<void> | void;
   postMessage(channel: string, message: unknown, transfer?: unknown[]): void;
   close(): void;
   isDestroyed?(): boolean;
+  setWindowOpenHandler?(handler: () => { action: 'deny' | 'allow' }): void;
+  on?(event: string, listener: (event: NavigationEventLike, ...args: unknown[]) => void): unknown;
 }
 
 export interface WebContentsViewLike {
@@ -60,6 +87,8 @@ export interface WebContentsViewFactoryOptions {
     nodeIntegration: false;
     sandbox: true;
     webSecurity: true;
+    partition: string;
+    preload: string;
   };
 }
 
@@ -110,6 +139,9 @@ export interface VisualizerViewManagerOptions {
   messageChannelFactory: MessageChannelFactory;
   parentContainer?: ParentViewContainerLike | null;
   nonceGenerator?: () => string;
+  sessionFromPartition?: (partition: string) => SessionLike;
+  partition?: string;
+  preloadPath?: string;
 }
 
 interface ActiveViewRecord {
@@ -150,6 +182,8 @@ export class VisualizerViewManager {
   private readonly viewFactory: WebContentsViewFactory;
   private readonly messageChannelFactory: MessageChannelFactory;
   private readonly nonceGenerator: () => string;
+  private readonly partition: string;
+  private readonly preloadPath: string;
   private parentContainer: ParentViewContainerLike | null;
 
   private readonly activeViews = new Map<string, ActiveViewRecord>();
@@ -163,6 +197,21 @@ export class VisualizerViewManager {
     this.messageChannelFactory = options.messageChannelFactory;
     this.parentContainer = options.parentContainer ?? null;
     this.nonceGenerator = options.nonceGenerator ?? generateCspNonce;
+    this.partition = options.partition ?? VIZ_SANDBOX_PARTITION;
+    this.preloadPath = options.preloadPath ?? DEFAULT_VIZ_PRELOAD_PATH;
+
+    if (this.partition.startsWith('persist:')) {
+      throw new Error(
+        `Visualizer sandbox partition must be ephemeral (non-persistent): ${this.partition}`,
+      );
+    }
+
+    // HIGH-05: Lock down the isolated ephemeral viz-sandbox session partition
+    if (options.sessionFromPartition) {
+      const vizSession = options.sessionFromPartition(this.partition);
+      vizSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+      vizSession.setPermissionCheckHandler(() => false);
+    }
   }
 
   setParentContainer(parentContainer: ParentViewContainerLike | null): void {
@@ -196,7 +245,18 @@ export class VisualizerViewManager {
         nodeIntegration: false,
         sandbox: true,
         webSecurity: true,
+        partition: this.partition,
+        preload: this.preloadPath,
       },
+    });
+
+    // HIGH-05: Immediately deny popups, navigations, and redirects on visualizer WebContentsView
+    view.webContents.setWindowOpenHandler?.(() => ({ action: 'deny' }));
+    view.webContents.on?.('will-navigate', (event) => {
+      event.preventDefault();
+    });
+    view.webContents.on?.('will-redirect', (event) => {
+      event.preventDefault();
     });
 
     const record: ActiveViewRecord = {

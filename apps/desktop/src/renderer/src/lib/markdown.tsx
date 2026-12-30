@@ -207,6 +207,37 @@ function parseAlignStyle(align?: 'left' | 'center' | 'right'): React.CSSProperti
   return { textAlign: align };
 }
 
+const SAFE_DATA_IMAGE_SRC_RE =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_RELATIVE_ASSET_SRC_RE = /^(?:\.\/)?[A-Za-z0-9._/-]+$/;
+
+/**
+ * Strict media URL gate for Markdown `<img>` and `<video>` elements.
+ * Allows ONLY raster base64 data URIs (never SVG/HTML) or safe relative asset paths.
+ */
+export function isSafeMediaSrc(raw: string): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  // Reject ASCII control characters, backslashes / UNC paths, and protocol-relative URLs.
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  if (trimmed.includes('\\')) return false;
+  if (trimmed.startsWith('//')) return false;
+
+  if (SAFE_DATA_IMAGE_SRC_RE.test(trimmed)) {
+    const commaIdx = trimmed.indexOf(',');
+    const payload = commaIdx >= 0 ? trimmed.slice(commaIdx + 1).trim() : '';
+    return payload.length > 0;
+  }
+
+  // Reject any URL scheme, absolute paths, or path traversal segments.
+  if (trimmed.includes(':')) return false;
+  if (trimmed.startsWith('/')) return false;
+  if (trimmed.split('/').some((segment) => segment === '..')) return false;
+
+  return SAFE_RELATIVE_ASSET_SRC_RE.test(trimmed);
+}
+
 export interface LayoutDirective {
   align: 'center' | 'right' | 'left' | null;
   sticky: boolean;
@@ -412,22 +443,26 @@ export const MarkdownContent: React.FC<{ markdown: string; className?: string }>
 
     let body: React.ReactNode;
     if (parsed.kind === 'video') {
-      body = (
+      body = isSafeMediaSrc(parsed.target) ? (
         <video
           controls
           preload="metadata"
-          src={parsed.target}
+          src={parsed.target.trim()}
           aria-label={parsed.title}
           className="max-h-[320px] w-full rounded-lg bg-black/[0.04]"
         />
+      ) : (
+        <span className="text-xs font-mono text-[#6E6E73]">[Blocked media URL]</span>
       );
     } else if (parsed.kind === 'image') {
-      body = (
+      body = isSafeMediaSrc(parsed.target) ? (
         <img
-          src={parsed.target}
+          src={parsed.target.trim()}
           alt={parsed.title}
           className="max-h-[320px] w-full rounded-lg object-contain"
         />
+      ) : (
+        <span className="text-xs font-mono text-[#6E6E73]">[Blocked media URL]</span>
       );
     } else {
       body = (

@@ -6,6 +6,7 @@ import {
   type LanEngineConfig,
   type SttEngineId,
 } from '@socrates/contracts';
+import { validateLanEngineConfig } from './lan-transport.js';
 
 export interface SlotOverrideEntry {
   providerId?: string;
@@ -74,10 +75,17 @@ function sanitizeLanEngine(raw: unknown): LanEngineConfig {
   if (!parsed.success) {
     return { ...DEFAULT_LAN_ENGINE };
   }
-  return {
+  const normalized: LanEngineConfig = {
     ...parsed.data,
     rejectPlaintext: true,
   };
+  if (normalized.enabled && normalized.mode !== 'disabled') {
+    const check = validateLanEngineConfig(normalized);
+    if (!check.valid) {
+      return { ...DEFAULT_LAN_ENGINE };
+    }
+  }
+  return normalized;
 }
 
 function sanitizeSlotOverrides(

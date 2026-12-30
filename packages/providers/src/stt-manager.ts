@@ -10,10 +10,14 @@ export interface SttEngineMetadata {
   requiresDownload: boolean;
   defaultFileName: string;
   defaultDownloadUrl: string;
+  /** Mandatory known-good SHA-256 (64 lowercase hex chars) for downloaded models. */
+  sha256?: string;
   languagesSummary: string;
   costPerMinuteUsd: number;
 }
 
+// HuggingFace model URLs are pinned to immutable 40-char commit SHAs and
+// verified against the pinned SHA-256 of the exact LFS object.
 export const STT_ENGINE_CATALOG: Record<SttEngineId, SttEngineMetadata> = {
   'parakeet-tdt-0.6b-v3': {
     engine: 'parakeet-tdt-0.6b-v3',
@@ -21,7 +25,9 @@ export const STT_ENGINE_CATALOG: Record<SttEngineId, SttEngineMetadata> = {
     requiresDownload: true,
     defaultFileName: 'parakeet-tdt-0.6b-v3.onnx',
     defaultDownloadUrl:
-      'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/main/model.onnx',
+      'https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/encoder-model.int8.onnx',
+    sha256:
+      '9aae7296cc0207f48dab8f983a8a359ec21cf7bdc224d0e70af1a817681cc441',
     languagesSummary: '25 European languages',
     costPerMinuteUsd: 0,
   },
@@ -31,7 +37,9 @@ export const STT_ENGINE_CATALOG: Record<SttEngineId, SttEngineMetadata> = {
     requiresDownload: true,
     defaultFileName: 'ggml-base.bin',
     defaultDownloadUrl:
-      'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
+      'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin',
+    sha256:
+      '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
     languagesSummary: 'Catalan + 99 languages',
     costPerMinuteUsd: 0,
   },
@@ -46,6 +54,35 @@ export const STT_ENGINE_CATALOG: Record<SttEngineId, SttEngineMetadata> = {
   },
 };
 
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const PINNED_COMMIT_RE = /^[0-9a-f]{40}$/i;
+
+/**
+ * Ensure HuggingFace download URLs are pinned to an immutable 40-char commit
+ * SHA rather than a mutable branch ref like "main" or "master".
+ */
+export function validatePinnedModelUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isHuggingFace = host === 'huggingface.co' || host.endsWith('.huggingface.co');
+  if (!isHuggingFace) {
+    return true;
+  }
+  const match = parsed.pathname.match(/\/resolve\/([^/]+)\//);
+  if (!match) {
+    return false;
+  }
+  return PINNED_COMMIT_RE.test(match[1]);
+}
+
 export interface SttDownloadStreamResponse {
   totalBytes?: number;
   stream: AsyncIterable<Uint8Array>;
@@ -56,7 +93,14 @@ export type SttDownloadFetcher = (
   signal: AbortSignal,
 ) => Promise<Response | SttDownloadStreamResponse>;
 
-export class SttChecksumError extends Error {
+export class SttIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SttIntegrityError';
+  }
+}
+
+export class SttChecksumError extends SttIntegrityError {
   readonly expectedSha256: string;
   readonly actualSha256: string;
 
@@ -140,7 +184,24 @@ export class SttManager {
 
   getModelPath(engine: SttEngineId, fileName?: string): string {
     const meta = STT_ENGINE_CATALOG[engine];
-    return path.join(this.getModelDir(engine), fileName ?? meta.defaultFileName);
+    const raw = fileName ?? meta.defaultFileName;
+    if (raw.includes('\0')) {
+      throw new SttIntegrityError('Invalid STT model fileName');
+    }
+    const safeName = path.basename(raw.replace(/\\/g, '/'));
+    if (!safeName || safeName === '.' || safeName === '..') {
+      throw new SttIntegrityError(
+        `Invalid STT model fileName: "${raw}"`,
+      );
+    }
+    const modelDir = path.resolve(this.getModelDir(engine));
+    const resolved = path.resolve(modelDir, safeName);
+    if (path.dirname(resolved) !== modelDir) {
+      throw new SttIntegrityError(
+        `STT model fileName escapes model directory: "${raw}"`,
+      );
+    }
+    return path.join(this.getModelDir(engine), safeName);
   }
 
   getState(engine: SttEngineId): SttDownloadState {
@@ -193,6 +254,37 @@ export class SttManager {
     const finalPath = this.getModelPath(engine, options.fileName);
     const partPath = `${finalPath}.part`;
     const url = options.url ?? meta.defaultDownloadUrl;
+
+    const failIntegrity = (message: string): never => {
+      const next: SttDownloadState = {
+        ...this.getState(engine),
+        status: 'error',
+        bytesDownloaded: 0,
+        percent: 0,
+        localPath: null,
+        error: message,
+      };
+      this.states.set(engine, next);
+      options.onProgress?.({ ...next });
+      throw new SttIntegrityError(message);
+    };
+
+    if (!validatePinnedModelUrl(url)) {
+      failIntegrity(
+        `Refusing to download ${engine} from unpinned model URL: ${url}`,
+      );
+    }
+
+    const expectedSha256Raw =
+      options.expectedSha256 !== undefined
+        ? options.expectedSha256
+        : meta.sha256;
+    const expectedSha256 = (expectedSha256Raw ?? '').trim().toLowerCase();
+    if (!SHA256_HEX_RE.test(expectedSha256)) {
+      failIntegrity(
+        `Refusing to download ${engine}: no valid pinned SHA-256 checksum configured`,
+      );
+    }
 
     await mkdir(modelDir, { recursive: true });
 
@@ -286,12 +378,9 @@ export class SttManager {
         });
       });
 
-      if (options.expectedSha256) {
-        const actualSha256 = hash.digest('hex').toLowerCase();
-        const expected = options.expectedSha256.trim().toLowerCase();
-        if (actualSha256 !== expected) {
-          throw new SttChecksumError(expected, actualSha256);
-        }
+      const actualSha256 = hash.digest('hex').toLowerCase();
+      if (actualSha256 !== expectedSha256) {
+        throw new SttChecksumError(expectedSha256, actualSha256);
       }
 
       await rename(partPath, finalPath);

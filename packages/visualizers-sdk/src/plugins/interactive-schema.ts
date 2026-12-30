@@ -1161,6 +1161,7 @@ function interactiveSchemaBootstrap(): void {
 
   const root = document.getElementById('viz-root') as HTMLElement;
   let channel: MessagePort | null = null;
+  const pendingMessages: Array<Record<string, unknown>> = [];
   let schema: any = null;
   let params: Record<string, number> = {};
   let expression = '';
@@ -1170,8 +1171,8 @@ function interactiveSchemaBootstrap(): void {
   function send(message: Record<string, unknown>): void {
     if (channel) {
       channel.postMessage(message);
-    } else if (window.parent && window.parent !== window) {
-      window.parent.postMessage(message, '*');
+    } else {
+      pendingMessages.push(message);
     }
   }
 
@@ -1184,12 +1185,138 @@ function interactiveSchemaBootstrap(): void {
       .replace(/'/g, '&#39;');
   }
 
-  function sanitizeSvg(source: unknown): string {
-    let out = String(source == null ? '' : source);
-    out = out.replace(/<script[\s\S]*?<\/script>/gi, '');
-    out = out.replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-    out = out.replace(/(\s(?:href|xlink:href|src)\s*=\s*)(["']?)\s*javascript:[^"'>\s]*/gi, '$1$2#');
-    return out;
+  const SVG_NS = ['http', '://www.w3.org/2000/svg'].join('');
+  const ALLOWED_SVG_TAGS = new Set<string>([
+    'svg',
+    'g',
+    'path',
+    'rect',
+    'circle',
+    'ellipse',
+    'line',
+    'polyline',
+    'polygon',
+    'text',
+    'tspan',
+    'defs',
+    'linearGradient',
+    'radialGradient',
+    'stop',
+    'marker',
+    'title',
+    'desc',
+  ]);
+  const ALLOWED_SVG_ATTRS = new Set<string>([
+    'viewBox',
+    'width',
+    'height',
+    'xmlns',
+    'x',
+    'y',
+    'x1',
+    'y1',
+    'x2',
+    'y2',
+    'cx',
+    'cy',
+    'r',
+    'rx',
+    'ry',
+    'd',
+    'points',
+    'fill',
+    'fill-opacity',
+    'fill-rule',
+    'stroke',
+    'stroke-width',
+    'stroke-opacity',
+    'stroke-linecap',
+    'stroke-linejoin',
+    'stroke-dasharray',
+    'opacity',
+    'transform',
+    'text-anchor',
+    'dominant-baseline',
+    'font-size',
+    'font-weight',
+    'font-family',
+    'letter-spacing',
+    'id',
+    'class',
+    'offset',
+    'stop-color',
+    'stop-opacity',
+    'gradientUnits',
+    'markerWidth',
+    'markerHeight',
+    'refX',
+    'refY',
+    'orient',
+    'marker-end',
+    'marker-start',
+    'marker-mid',
+    'preserveAspectRatio',
+  ]);
+  const SAFE_LOCAL_URL_REF_RE = /^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i;
+
+  function isSafeSvgAttr(name: string, value: string): boolean {
+    if (!name || /^on/i.test(name)) return false;
+    if (/^(?:xlink:)?href$/i.test(name)) return false;
+    if (!ALLOWED_SVG_ATTRS.has(name)) return false;
+    const trimmed = value.trim();
+    if (name === 'xmlns') return trimmed === SVG_NS;
+    const compact = value.replace(/[\u0000-\u0020\u007F]+/g, '').toLowerCase();
+    if (
+      compact.includes('javascript:') ||
+      compact.includes('vbscript:') ||
+      compact.includes('file:') ||
+      compact.includes('data:')
+    ) {
+      return false;
+    }
+    if (/url\s*\(/i.test(value) || compact.includes('url(')) {
+      return SAFE_LOCAL_URL_REF_RE.test(trimmed);
+    }
+    return true;
+  }
+
+  function cloneSafeSvgNode(node: Node): Node | null {
+    if (node.nodeType === 3) {
+      return document.createTextNode(node.textContent || '');
+    }
+    if (node.nodeType !== 1) return null;
+    const el = node as Element;
+    if (el.namespaceURI && el.namespaceURI !== SVG_NS) return null;
+    const tag = el.localName;
+    if (!ALLOWED_SVG_TAGS.has(tag)) return null;
+    const clone = document.createElementNS(SVG_NS, tag);
+    for (let i = 0; i < el.attributes.length; i += 1) {
+      const attr = el.attributes[i];
+      if (isSafeSvgAttr(attr.name, attr.value)) {
+        clone.setAttribute(attr.name, attr.value);
+      }
+    }
+    for (let i = 0; i < el.childNodes.length; i += 1) {
+      const childClone = cloneSafeSvgNode(el.childNodes[i]);
+      if (childClone) clone.appendChild(childClone);
+    }
+    return clone;
+  }
+
+  function sanitizeSvg(source: unknown): Element | null {
+    const markup = String(source == null ? '' : source);
+    if (!markup.trim() || typeof DOMParser === 'undefined') return null;
+    const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+    if (
+      doc.getElementsByTagName('parsererror').length > 0 ||
+      doc.getElementsByTagNameNS('*', 'parsererror').length > 0
+    ) {
+      return null;
+    }
+    const rootEl = doc.documentElement;
+    if (!rootEl || rootEl.localName !== 'svg') return null;
+    if (rootEl.namespaceURI && rootEl.namespaceURI !== SVG_NS) return null;
+    return cloneSafeSvgNode(rootEl) as Element | null;
   }
 
   // --- Self-contained safe math evaluator (mirrors the SDK engine) ---
@@ -1594,7 +1721,7 @@ function interactiveSchemaBootstrap(): void {
       '<strong style="font-size:13px">' + escapeHtml(s.label) + '</strong>' +
       '<span class="schema-badge schema-badge-' + escapeHtml(s.severityBadge) + '">' + escapeHtml(s.severityBadge) + '</span>' +
       '</div>' +
-      '<div class="schema-svg-wrap">' + sanitizeSvg(s.svgMarkup) + '</div>' +
+      '<div class="schema-svg-wrap" data-causal-svg-slot="1"></div>' +
       '<div class="schema-controls"><div class="schema-control">' +
       '<div class="schema-control-head"><span>' + escapeHtml(snap.slider.label) + '</span>' +
       '<span class="schema-control-value">' + Number(sliderValue).toFixed(1) + ' ' + escapeHtml(snap.slider.unit || '') + '</span></div>' +
@@ -1604,6 +1731,16 @@ function interactiveSchemaBootstrap(): void {
       '<div class="schema-chain">' + chain + '</div>' +
       '<div class="schema-notes">' + escapeHtml(s.clinicalOrSystemNotes) + '</div>' +
       '</div>';
+
+    const svgSlot = root.querySelector('[data-causal-svg-slot="1"]');
+    if (svgSlot) {
+      const safeSvg = sanitizeSvg(s.svgMarkup);
+      if (safeSvg) {
+        svgSlot.replaceChildren(safeSvg);
+      } else {
+        svgSlot.replaceChildren();
+      }
+    }
 
     const slider = root.querySelector('input[data-state-slider]') as HTMLInputElement | null;
     if (slider) {
@@ -1703,6 +1840,9 @@ function interactiveSchemaBootstrap(): void {
           if (e.data && typeof e.data === 'object') handle(e.data);
         };
         if (typeof port.start === 'function') port.start();
+        while (pendingMessages.length > 0) {
+          channel.postMessage(pendingMessages.shift()!);
+        }
       }
       return;
     }

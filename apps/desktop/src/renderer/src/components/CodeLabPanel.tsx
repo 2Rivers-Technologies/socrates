@@ -187,12 +187,37 @@ export const CodeLabPanel: React.FC<CodeLabPanelProps> = ({
     }
   };
 
+  const getDesktopShellBridge = (): {
+    shellSetOptIn?: (params: { enabled: boolean }) => Promise<ShellPolicy>;
+    shellExecCommand?: (params: {
+      courseId: string;
+      command: string;
+      userConfirmed?: boolean;
+    }) => Promise<ShellExecResult>;
+  } | undefined =>
+    (
+      window as unknown as {
+        socratesDesktop?: {
+          shellSetOptIn?: (params: { enabled: boolean }) => Promise<ShellPolicy>;
+          shellExecCommand?: (params: {
+            courseId: string;
+            command: string;
+            userConfirmed?: boolean;
+          }) => Promise<ShellExecResult>;
+        };
+      }
+    ).socratesDesktop;
+
   const handleEnableShell = async (): Promise<void> => {
-    if (!coreClient) return;
+    const desktop = getDesktopShellBridge();
+    if (!desktop?.shellSetOptIn) {
+      setShellError('Native shell execution requires desktop main-process confirmation.');
+      return;
+    }
     setShellBusy(true);
     setShellError(null);
     try {
-      const updated = await coreClient.call('shell.setOptIn', { enabled: true });
+      const updated = await desktop.shellSetOptIn({ enabled: true });
       setShellPolicy(updated);
     } catch (err) {
       setShellError(err instanceof Error ? err.message : String(err));
@@ -203,11 +228,16 @@ export const CodeLabPanel: React.FC<CodeLabPanelProps> = ({
 
   const handleExecShell = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!coreClient || !shellCommand.trim()) return;
+    if (!shellCommand.trim()) return;
+    const desktop = getDesktopShellBridge();
+    if (!desktop?.shellExecCommand) {
+      setShellError('Native shell execution requires desktop main-process confirmation.');
+      return;
+    }
     setShellBusy(true);
     setShellError(null);
     try {
-      const res = await coreClient.call('shell.execCommand', {
+      const res = await desktop.shellExecCommand({
         courseId: courseId ?? 'default-course',
         command: shellCommand.trim(),
         userConfirmed: true,

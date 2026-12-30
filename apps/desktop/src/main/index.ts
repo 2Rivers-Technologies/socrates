@@ -1,14 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   MessageChannelMain,
   nativeImage,
   safeStorage,
+  session,
   WebContentsView,
+  type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
   type NativeImage,
   type WebContents,
@@ -24,9 +28,115 @@ import {
   type WebContentsViewLike,
 } from './visualizer-view-manager.js';
 
-const isSmokeTest = process.env.SOCRATES_SMOKE_TEST === '1';
-const explicitDataDir = process.env.SOCRATES_DATA_DIR;
-const explicitSocketPath = process.env.SOCRATES_SOCKET_PATH;
+export interface RuntimeEnvConfig {
+  isSmokeTest: boolean;
+  explicitDataDir: string | undefined;
+  explicitSocketPath: string | undefined;
+  rendererEntryUrl: string | null;
+}
+
+/**
+ * HIGH-01: Gate ALL dev/test environment overrides behind `!isPackaged`.
+ */
+export function resolveRuntimeEnv(
+  isPackaged: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): RuntimeEnvConfig {
+  if (isPackaged) {
+    return {
+      isSmokeTest: false,
+      explicitDataDir: undefined,
+      explicitSocketPath: undefined,
+      rendererEntryUrl: null,
+    };
+  }
+  return {
+    isSmokeTest: env.SOCRATES_SMOKE_TEST === '1',
+    explicitDataDir: env.SOCRATES_DATA_DIR?.trim() || undefined,
+    explicitSocketPath: env.SOCRATES_SOCKET_PATH?.trim() || undefined,
+    rendererEntryUrl: env.ELECTRON_RENDERER_URL?.trim() || null,
+  };
+}
+
+export interface AllowedNavigationParams {
+  url: string;
+  isPackaged: boolean;
+  devUrl: string | null | undefined;
+  rendererIndexPath: string;
+}
+
+/**
+ * CRIT-01: Strict navigation allowlist.
+ * - In dev mode (`!isPackaged && devUrl`): requires exact parsed URL origin match.
+ * - For `file:` URLs: ONLY exact match to `pathToFileURL(rendererIndexPath).href`
+ *   after stripping `#hash` and `?search`.
+ */
+export function isAllowedNavigation(params: AllowedNavigationParams): boolean {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(params.url);
+  } catch {
+    return false;
+  }
+
+  if (!params.isPackaged && params.devUrl) {
+    try {
+      const parsedDev = new URL(params.devUrl);
+      if (
+        (parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:') &&
+        parsedUrl.origin === parsedDev.origin
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed devUrl
+    }
+  }
+
+  if (parsedUrl.protocol === 'file:') {
+    const expectedFileUrl = pathToFileURL(path.resolve(params.rendererIndexPath)).href;
+    const normalized = new URL(parsedUrl.href);
+    normalized.hash = '';
+    normalized.search = '';
+    return normalized.href === expectedFileUrl;
+  }
+
+  return false;
+}
+
+export interface TrustedSenderEventLike {
+  sender: unknown;
+  senderFrame: unknown;
+}
+
+export interface TrustedWindowLike {
+  isDestroyed(): boolean;
+  webContents: {
+    mainFrame: unknown;
+  };
+}
+
+/**
+ * MED-07: Pure testable sender verification helper.
+ */
+export function assertTrustedSenderForWindow(
+  event: TrustedSenderEventLike,
+  win: TrustedWindowLike | null,
+): void {
+  if (
+    win === null ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== win.webContents.mainFrame
+  ) {
+    throw new Error('Untrusted IPC sender.');
+  }
+}
+
+const runtimeEnv = resolveRuntimeEnv(app.isPackaged);
+const isSmokeTest = runtimeEnv.isSmokeTest;
+const explicitDataDir = runtimeEnv.explicitDataDir;
+const explicitSocketPath = runtimeEnv.explicitSocketPath;
 
 app.setName('Socrates');
 
@@ -90,6 +200,7 @@ let coreSupervisor: CoreSupervisor | null = null;
 let vaultService: VaultService | null = null;
 let visualizerViewManager: VisualizerViewManager | null = null;
 const activeBridges = new Set<CoreRendererBridge>();
+const approvedHostDirs = new Set<string>();
 let isShuttingDown = false;
 
 const BoundsRectSchema = z.object({
@@ -106,33 +217,111 @@ const MountViz3dSchema = z.object({
   bounds: BoundsRectSchema,
 });
 
+const ShellSetOptInSchema = z.object({
+  enabled: z.boolean(),
+});
+
+const ShellExecCommandSchema = z.object({
+  courseId: z.string().min(1),
+  command: z.string().min(1),
+  cwd: z.string().optional(),
+  timeoutMs: z.number().int().positive().max(30_000).optional(),
+});
+
+const PickDirectorySchema = z
+  .object({
+    title: z.string().min(1).max(200).optional(),
+  })
+  .default({});
+
+const ImportCourseFolderSchema = z
+  .object({
+    sourceDir: z.string().optional(),
+    overwrite: z.boolean().optional(),
+  })
+  .default({});
+
+const ExportCourseFolderSchema = z.object({
+  courseId: z.string().min(1),
+  targetDir: z.string().optional(),
+});
+
+const RunBackupNowSchema = z
+  .object({
+    targetDir: z.string().optional(),
+    targetCloudDir: z.string().optional(),
+  })
+  .default({});
+
+const LintCourseDirSchema = z
+  .object({
+    courseDir: z.string().optional(),
+  })
+  .default({});
+
+function assertTrustedMainSender(event: IpcMainInvokeEvent): void {
+  assertTrustedSenderForWindow(event, mainWindow);
+}
+
 function createVisualizerViewManager(): VisualizerViewManager {
   return new VisualizerViewManager({
     viewFactory: (options) => new WebContentsView(options) as unknown as WebContentsViewLike,
     messageChannelFactory: () => new MessageChannelMain(),
+    sessionFromPartition: (partition) => session.fromPartition(partition),
   });
 }
 
 function resolveDataDir(): string {
-  if (explicitDataDir && explicitDataDir.trim().length > 0) {
+  if (!app.isPackaged && explicitDataDir && explicitDataDir.trim().length > 0) {
     return path.resolve(explicitDataDir);
   }
   return app.getPath('userData');
 }
 
 function getRendererEntryUrl(): string | null {
-  return process.env.ELECTRON_RENDERER_URL ?? null;
+  return resolveRuntimeEnv(app.isPackaged).rendererEntryUrl;
 }
 
-function isAllowedNavigation(url: string): boolean {
-  const devUrl = getRendererEntryUrl();
-  if (devUrl && url.startsWith(devUrl)) {
-    return true;
+function getRendererIndexPath(): string {
+  return path.join(__dirname, '../renderer/index.html');
+}
+
+async function pickAndApproveDirectory(title: string): Promise<string | null> {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('Main window is not available.');
   }
-  if (url.startsWith('file://')) {
-    return true;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title,
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || !result.filePaths[0]) {
+    return null;
   }
-  return false;
+  const resolved = path.resolve(result.filePaths[0]);
+  approvedHostDirs.add(resolved);
+  return resolved;
+}
+
+async function resolveApprovedDirectory(
+  suppliedPath: string | undefined,
+  dialogTitle: string,
+): Promise<{ cancelled: true } | { cancelled: false; dir: string }> {
+  const trimmed = suppliedPath?.trim();
+  if (trimmed && trimmed.length > 0) {
+    const resolved = path.resolve(trimmed);
+    if (!approvedHostDirs.has(resolved)) {
+      throw new Error(
+        `Directory "${resolved}" was not approved via the native directory picker.`,
+      );
+    }
+    return { cancelled: false, dir: resolved };
+  }
+
+  const picked = await pickAndApproveDirectory(dialogTitle);
+  if (!picked) {
+    return { cancelled: true };
+  }
+  return { cancelled: false, dir: picked };
 }
 
 async function syncUnlockedSecretsToCore(): Promise<void> {
@@ -150,7 +339,7 @@ function attachBridgeForWebContents(sender: WebContents): void {
     throw new Error('Core Engine is not running.');
   }
   const { port1, port2 } = new MessageChannelMain();
-  const bridge = new CoreRendererBridge(port2, coreSupervisor);
+  const bridge = new CoreRendererBridge(port2, coreSupervisor, { approvedHostDirs });
   activeBridges.add(bridge);
 
   sender.once('destroyed', () => {
@@ -163,17 +352,20 @@ function attachBridgeForWebContents(sender: WebContents): void {
 
 function registerIpcHandlers(dataDir: string): void {
   ipcMain.handle('socrates:request-core-port', (event) => {
+    assertTrustedMainSender(event);
     attachBridgeForWebContents(event.sender);
   });
 
-  ipcMain.handle('socrates:vault:status', () => {
+  ipcMain.handle('socrates:vault:status', (event) => {
+    assertTrustedMainSender(event);
     if (!vaultService) {
       throw new Error('VaultService not initialized.');
     }
     return vaultService.getStatus();
   });
 
-  ipcMain.handle('socrates:vault:create', async (_event, passphrase: unknown) => {
+  ipcMain.handle('socrates:vault:create', async (event, passphrase: unknown) => {
+    assertTrustedMainSender(event);
     if (!vaultService) {
       throw new Error('VaultService not initialized.');
     }
@@ -185,7 +377,8 @@ function registerIpcHandlers(dataDir: string): void {
     return status;
   });
 
-  ipcMain.handle('socrates:vault:unlock', async (_event, passphrase: unknown) => {
+  ipcMain.handle('socrates:vault:unlock', async (event, passphrase: unknown) => {
+    assertTrustedMainSender(event);
     if (!vaultService) {
       throw new Error('VaultService not initialized.');
     }
@@ -199,7 +392,8 @@ function registerIpcHandlers(dataDir: string): void {
 
   ipcMain.handle(
     'socrates:vault:save-key',
-    async (_event, providerId: unknown, apiKey: unknown) => {
+    async (event, providerId: unknown, apiKey: unknown) => {
+      assertTrustedMainSender(event);
       if (!vaultService) {
         throw new Error('VaultService not initialized.');
       }
@@ -213,7 +407,8 @@ function registerIpcHandlers(dataDir: string): void {
     },
   );
 
-  ipcMain.handle('socrates:vault:clear-key', async (_event, providerId: unknown) => {
+  ipcMain.handle('socrates:vault:clear-key', async (event, providerId: unknown) => {
+    assertTrustedMainSender(event);
     if (!vaultService) {
       throw new Error('VaultService not initialized.');
     }
@@ -223,14 +418,161 @@ function registerIpcHandlers(dataDir: string): void {
     return status;
   });
 
-  ipcMain.handle('socrates:app:meta', () => ({
-    version: app.getVersion(),
-    platform: process.platform,
-    dataDir,
-  }));
+  ipcMain.handle('socrates:app:meta', (event) => {
+    assertTrustedMainSender(event);
+    return {
+      version: app.getVersion(),
+      platform: process.platform,
+      dataDir,
+    };
+  });
+
+  // CRIT-01: Native Main-process OS confirmation for Tier-2 shell opt-in & execution
+  ipcMain.handle('socrates:shell:setOptIn', async (event, rawParams: unknown) => {
+    assertTrustedMainSender(event);
+    if (!coreSupervisor) {
+      throw new Error('Core Engine is not running.');
+    }
+    const parsed = ShellSetOptInSchema.parse(rawParams);
+    const choice = await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      buttons: ['Cancel', 'Allow'],
+      defaultId: 0,
+      cancelId: 0,
+      title: parsed.enabled
+        ? 'Enable Native Shell Execution'
+        : 'Disable Native Shell Execution',
+      message: parsed.enabled
+        ? 'Allow Socrates to enable Tier-2 native shell command execution?'
+        : 'Disable Tier-2 native shell command execution?',
+      detail: parsed.enabled
+        ? 'Native shell commands execute on your local machine inside the course workspace. Every command still requires individual confirmation.'
+        : 'Disabling native shell execution prevents local command execution until re-enabled.',
+    });
+    if (choice.response !== 1) {
+      throw new Error('User cancelled shell opt-in change.');
+    }
+    return coreSupervisor.call('shell.setOptIn', { enabled: parsed.enabled });
+  });
+
+  ipcMain.handle('socrates:shell:execCommand', async (event, rawParams: unknown) => {
+    assertTrustedMainSender(event);
+    if (!coreSupervisor) {
+      throw new Error('Core Engine is not running.');
+    }
+    const parsed = ShellExecCommandSchema.parse(rawParams);
+    const detailLines = [
+      `Course: ${parsed.courseId}`,
+      `Command: ${parsed.command}`,
+      ...(parsed.cwd ? [`Working directory: ${parsed.cwd}`] : []),
+    ];
+    const choice = await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      buttons: ['Cancel', 'Allow'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Confirm Native Shell Command',
+      message: 'Allow Socrates to execute this command on your machine?',
+      detail: detailLines.join('\n'),
+    });
+    if (choice.response !== 1) {
+      throw new Error('User cancelled shell command execution.');
+    }
+    return coreSupervisor.call('shell.execCommand', {
+      courseId: parsed.courseId,
+      command: parsed.command,
+      timeoutMs: parsed.timeoutMs ?? 10_000,
+      userConfirmed: true,
+    });
+  });
+
+  // MED-07: Native directory picker & approved-path gated host filesystem operations
+  ipcMain.handle('socrates:dialog:pickDirectory', async (event, rawParams?: unknown) => {
+    assertTrustedMainSender(event);
+    const parsed = PickDirectorySchema.parse(rawParams ?? {});
+    const picked = await pickAndApproveDirectory(parsed.title ?? 'Select Directory');
+    if (!picked) {
+      return { cancelled: true };
+    }
+    return { cancelled: false, path: picked };
+  });
+
+  ipcMain.handle('socrates:courses:importFolder', async (event, rawParams?: unknown) => {
+    assertTrustedMainSender(event);
+    if (!coreSupervisor) {
+      throw new Error('Core Engine is not running.');
+    }
+    const parsed = ImportCourseFolderSchema.parse(rawParams ?? {});
+    const target = await resolveApprovedDirectory(
+      parsed.sourceDir,
+      'Select Course Folder to Import',
+    );
+    if (target.cancelled) {
+      return { cancelled: true };
+    }
+    return coreSupervisor.call('courses.importFolder', { sourceDir: target.dir });
+  });
+
+  ipcMain.handle('socrates:courses:exportFolder', async (event, rawParams: unknown) => {
+    assertTrustedMainSender(event);
+    if (!coreSupervisor) {
+      throw new Error('Core Engine is not running.');
+    }
+    const parsed = ExportCourseFolderSchema.parse(rawParams);
+    const target = await resolveApprovedDirectory(
+      parsed.targetDir,
+      'Select Destination Folder for Course Export',
+    );
+    if (target.cancelled) {
+      return { cancelled: true };
+    }
+    return coreSupervisor.call('courses.exportFolder', {
+      courseId: parsed.courseId,
+      targetDir: target.dir,
+    });
+  });
+
+  ipcMain.handle('socrates:backup:runNow', async (event, rawParams?: unknown) => {
+    assertTrustedMainSender(event);
+    if (!coreSupervisor) {
+      throw new Error('Core Engine is not running.');
+    }
+    const parsed = RunBackupNowSchema.parse(rawParams ?? {});
+    const supplied = parsed.targetDir?.trim() || parsed.targetCloudDir?.trim() || undefined;
+    let backupDir: string;
+    if (supplied) {
+      const resolved = path.resolve(supplied);
+      if (!approvedHostDirs.has(resolved)) {
+        throw new Error(
+          `Backup directory "${resolved}" was not approved via the native directory picker.`,
+        );
+      }
+      backupDir = resolved;
+    } else {
+      backupDir = path.join(dataDir, 'private', 'backups');
+    }
+    return coreSupervisor.call('backup.runNow', { targetCloudDir: backupDir });
+  });
+
+  ipcMain.handle('socrates:registry:lintCourseDir', async (event, rawParams?: unknown) => {
+    assertTrustedMainSender(event);
+    if (!coreSupervisor) {
+      throw new Error('Core Engine is not running.');
+    }
+    const parsed = LintCourseDirSchema.parse(rawParams ?? {});
+    const target = await resolveApprovedDirectory(
+      parsed.courseDir,
+      'Select Course Directory to Lint',
+    );
+    if (target.cancelled) {
+      return { cancelled: true };
+    }
+    return coreSupervisor.call('registry.lintCourseDir', { courseDir: target.dir });
+  });
 
   // Carbon #10: Killable WebContentsView 3D/WASM visualizer host IPC
   ipcMain.handle('socrates:viz3d:mount', (event, rawOptions: unknown) => {
+    assertTrustedMainSender(event);
     if (!visualizerViewManager) {
       throw new Error('VisualizerViewManager not initialized.');
     }
@@ -250,7 +592,8 @@ function registerIpcHandlers(dataDir: string): void {
     };
   });
 
-  ipcMain.handle('socrates:viz3d:bounds', (_event, id: unknown, rawBounds: unknown) => {
+  ipcMain.handle('socrates:viz3d:bounds', (event, id: unknown, rawBounds: unknown) => {
+    assertTrustedMainSender(event);
     if (!visualizerViewManager) {
       throw new Error('VisualizerViewManager not initialized.');
     }
@@ -261,7 +604,8 @@ function registerIpcHandlers(dataDir: string): void {
     return { ok: visualizerViewManager.updateBounds(id, bounds) };
   });
 
-  ipcMain.handle('socrates:viz3d:unmount', (_event, id: unknown) => {
+  ipcMain.handle('socrates:viz3d:unmount', (event, id: unknown) => {
+    assertTrustedMainSender(event);
     if (!visualizerViewManager) {
       throw new Error('VisualizerViewManager not initialized.');
     }
@@ -271,7 +615,8 @@ function registerIpcHandlers(dataDir: string): void {
     return { ok: visualizerViewManager.unmountView(id) };
   });
 
-  ipcMain.handle('socrates:viz3d:stats', () => {
+  ipcMain.handle('socrates:viz3d:stats', (event) => {
+    assertTrustedMainSender(event);
     if (!visualizerViewManager) {
       throw new Error('VisualizerViewManager not initialized.');
     }
@@ -316,18 +661,39 @@ function createMainWindow(appIcon?: NativeImage): BrowserWindow {
 
   configureRendererCsp(win);
 
+  const devUrl = getRendererEntryUrl();
+  const rendererIndexPath = getRendererIndexPath();
+
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event, url) => {
-    if (!isAllowedNavigation(url)) {
+    if (
+      !isAllowedNavigation({
+        url,
+        isPackaged: app.isPackaged,
+        devUrl,
+        rendererIndexPath,
+      })
+    ) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.on('will-redirect', (event, url) => {
+    if (
+      !isAllowedNavigation({
+        url,
+        isPackaged: app.isPackaged,
+        devUrl,
+        rendererIndexPath,
+      })
+    ) {
       event.preventDefault();
     }
   });
 
-  const devUrl = getRendererEntryUrl();
   if (devUrl) {
     void win.loadURL(devUrl);
   } else {
-    void win.loadFile(path.join(__dirname, '../renderer/index.html'));
+    void win.loadFile(rendererIndexPath);
   }
 
   visualizerViewManager?.setParentContainer({
@@ -483,6 +849,7 @@ async function shutdownCleanly(): Promise<void> {
   isShuttingDown = true;
 
   visualizerViewManager?.disposeAll();
+  vaultService?.dispose();
 
   for (const bridge of activeBridges) {
     bridge.dispose();

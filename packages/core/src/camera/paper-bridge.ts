@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import type { PaperBridgeStatus, PaperSnapshot } from '@socrates/contracts';
 
 const MAX_SNAPSHOTS = 25;
-const MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024; // 10 MiB
+const MAX_MULTIPART_ENVELOPE_BYTES = MAX_SNAPSHOT_BYTES + 512 * 1024;
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -24,6 +25,11 @@ export class PaperBridgeError extends Error {
 }
 
 export interface StartPaperBridgeOptions {
+  /**
+   * Retained for backwards compatibility with callers/contracts.
+   * Local HTTP transport uses a per-session 128-bit capability token (`/s/<token>`)
+   * until real X.509 TLS certificate generation is implemented; no fake CA cert is served.
+   */
   enableLocalHttpsCa?: boolean;
 }
 
@@ -47,20 +53,58 @@ function resolveLanIpv4(): string {
   return '127.0.0.1';
 }
 
-function buildDeterministicLocalCaPem(host: string): string {
-  const fingerprint = createHash('sha256')
-    .update(`socrates-paper-bridge-local-ca:${host}`)
-    .digest('base64');
-  const lines = fingerprint.match(/.{1,64}/g) ?? [fingerprint];
-  return [
-    '-----BEGIN CERTIFICATE-----',
-    ...lines,
-    '-----END CERTIFICATE-----',
-    '',
-  ].join('\n');
+function timingSafeStringEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return timingSafeEqual(bufA, bufB);
 }
 
-function buildCaptureHtmlPage(): string {
+/**
+ * Validates actual image magic bytes on the decoded buffer regardless of
+ * declared Content-Type:
+ * - JPEG: FF D8 FF
+ * - PNG:  89 50 4E 47 0D 0A 1A 0A
+ * - WebP: RIFF at 0..4 and WEBP at 8..12
+ */
+export function detectImageMimeFromMagicBytes(
+  bytes: Buffer,
+): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+function buildCaptureHtmlPage(sessionToken: string): string {
+  const captureAction = `/s/${sessionToken}/capture`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -81,7 +125,7 @@ function buildCaptureHtmlPage(): string {
   <div class="card">
     <h1>Phone-over-Paper Capture</h1>
     <p>Take a photo of your handwritten notes, derivation, or diagram. It streams directly to Socrates on your local network.</p>
-    <form id="capture-form" method="post" action="/capture" enctype="multipart/form-data">
+    <form id="capture-form" method="post" action="${captureAction}" enctype="multipart/form-data">
       <input id="photo-input" type="file" name="snapshot" accept="image/*" capture="environment" required />
       <button type="submit">Send Snapshot to Socrates</button>
     </form>
@@ -95,7 +139,7 @@ function buildCaptureHtmlPage(): string {
       const data = new FormData(form);
       statusEl.textContent = 'Uploading...';
       try {
-        const res = await fetch('/capture', { method: 'POST', body: data });
+        const res = await fetch(${JSON.stringify(captureAction)}, { method: 'POST', body: data });
         if (!res.ok) throw new Error('Upload failed (' + res.status + ')');
         statusEl.textContent = 'Captured and sent to Socrates.';
         form.reset();
@@ -180,14 +224,28 @@ async function readRequestBodyBounded(
   req: http.IncomingMessage,
   maxBytes: number,
 ): Promise<Buffer> {
+  const contentLengthHeader = req.headers['content-length'];
+  if (typeof contentLengthHeader === 'string' && contentLengthHeader.trim() !== '') {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      req.destroy();
+      throw new PaperBridgeError(
+        'SNAPSHOT_TOO_LARGE',
+        `Snapshot exceeds maximum ${MAX_SNAPSHOT_BYTES} bytes`,
+        413,
+      );
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
 
-    req.on('data', (chunk: Buffer) => {
+    req.on('data', (chunk: Buffer | string) => {
       if (settled) return;
-      total += chunk.length;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
       if (total > maxBytes) {
         settled = true;
         reject(
@@ -200,7 +258,7 @@ async function readRequestBodyBounded(
         req.destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(buf);
     });
 
     req.on('end', () => {
@@ -217,43 +275,68 @@ async function readRequestBodyBounded(
   });
 }
 
+function isOriginAllowed(req: http.IncomingMessage): boolean {
+  const originHeader = req.headers.origin;
+  if (originHeader === undefined) {
+    return true;
+  }
+  const hostHeader = req.headers.host?.trim().toLowerCase();
+  if (!hostHeader) {
+    return false;
+  }
+  try {
+    const parsed = new URL(originHeader);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    return parsed.host.toLowerCase() === hostHeader;
+  } catch {
+    return false;
+  }
+}
+
 export class PaperBridgeService {
   #server: http.Server | null = null;
   #port: number | null = null;
   #lanHost: string = '127.0.0.1';
-  #enableLocalHttpsCa = false;
+  #sessionToken: string | null = null;
   #snapshots: PaperSnapshot[] = [];
 
   get continuityCameraSupported(): boolean {
     return process.platform === 'darwin' || process.platform === 'win32';
   }
 
+  getSessionToken(): string | null {
+    return this.#sessionToken;
+  }
+
   getStatus(): PaperBridgeStatus {
-    const running = this.#server !== null && this.#port !== null;
-    const lanHttpUrl = running ? `http://${this.#lanHost}:${this.#port}` : null;
-    const caCertUrl =
-      running && this.#enableLocalHttpsCa && lanHttpUrl
-        ? `${lanHttpUrl}/ca.crt`
-        : null;
+    const running =
+      this.#server !== null && this.#port !== null && this.#sessionToken !== null;
+    const lanHttpUrl = running
+      ? `http://${this.#lanHost}:${this.#port}/s/${this.#sessionToken}`
+      : null;
 
     return {
       running,
       port: this.#port,
       lanHttpUrl,
       lanHttpsUrl: null,
-      caCertUrl,
+      // Fake deterministic /ca.crt removed; local HTTP uses per-session 128-bit capability tokens
+      // until real X.509 TLS certificate generation is implemented.
+      caCertUrl: null,
       qrPayload: lanHttpUrl,
       continuityCameraSupported: this.continuityCameraSupported,
       capturedCount: this.#snapshots.length,
     };
   }
 
-  async start(options: StartPaperBridgeOptions = {}): Promise<PaperBridgeStatus> {
-    if (this.#server && this.#port !== null) {
+  async start(_options: StartPaperBridgeOptions = {}): Promise<PaperBridgeStatus> {
+    if (this.#server && this.#port !== null && this.#sessionToken !== null) {
       return this.getStatus();
     }
 
-    this.#enableLocalHttpsCa = Boolean(options.enableLocalHttpsCa);
+    const sessionToken = randomBytes(16).toString('hex');
     this.#lanHost = resolveLanIpv4();
 
     const server = http.createServer((req, res) => {
@@ -276,6 +359,7 @@ export class PaperBridgeService {
 
     this.#server = server;
     this.#port = address.port;
+    this.#sessionToken = sessionToken;
     return this.getStatus();
   }
 
@@ -283,7 +367,7 @@ export class PaperBridgeService {
     const server = this.#server;
     this.#server = null;
     this.#port = null;
-    this.#enableLocalHttpsCa = false;
+    this.#sessionToken = null;
 
     if (server) {
       await new Promise<void>((resolve) => {
@@ -323,11 +407,23 @@ export class PaperBridgeService {
       );
     }
 
+    // Enforce actual image magic bytes regardless of declared Content-Type
+    const detectedMime = detectImageMimeFromMagicBytes(bytes);
+    if (!detectedMime || detectedMime !== mimeType) {
+      throw new PaperBridgeError(
+        'INVALID_IMAGE_MAGIC_BYTES',
+        detectedMime
+          ? `Declared MIME type "${mimeType}" does not match image magic bytes ("${detectedMime}")`
+          : 'Payload magic bytes do not match a valid JPEG, PNG, or WebP image',
+        415,
+      );
+    }
+
     const snapshot: PaperSnapshot = {
       id: randomUUID(),
       capturedAt: new Date().toISOString(),
       source: input.source,
-      mimeType,
+      mimeType: detectedMime,
       bytesBase64: bytes.toString('base64'),
       label: input.label ?? null,
     };
@@ -340,6 +436,23 @@ export class PaperBridgeService {
     return snapshot;
   }
 
+  #matchSessionPath(urlPath: string, suffix: '' | '/capture'): boolean {
+    const expectedToken = this.#sessionToken;
+    if (!expectedToken) return false;
+    if (!urlPath.startsWith('/s/')) return false;
+
+    const rest = urlPath.slice('/s/'.length);
+    if (suffix === '') {
+      if (rest.includes('/')) return false;
+      return timingSafeStringEquals(rest, expectedToken);
+    }
+
+    if (!rest.endsWith(suffix)) return false;
+    const candidate = rest.slice(0, rest.length - suffix.length);
+    if (candidate.includes('/')) return false;
+    return timingSafeStringEquals(candidate, expectedToken);
+  }
+
   async #handleHttpRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -348,8 +461,21 @@ export class PaperBridgeService {
     const method = (req.method ?? 'GET').toUpperCase();
 
     try {
-      if (method === 'GET' && urlPath === '/') {
-        const html = buildCaptureHtmlPage();
+      // Reject cross-origin requests whose Origin does not match this server's Host
+      if (!isOriginAllowed(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            code: 'FORBIDDEN_ORIGIN',
+            error: 'Cross-origin request rejected',
+          }),
+        );
+        return;
+      }
+
+      if (method === 'GET' && this.#matchSessionPath(urlPath, '')) {
+        const html = buildCaptureHtmlPage(this.#sessionToken!);
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -358,27 +484,16 @@ export class PaperBridgeService {
         return;
       }
 
-      if (method === 'GET' && urlPath === '/ca.crt') {
-        if (!this.#enableLocalHttpsCa) {
-          res.writeHead(404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Local HTTPS CA is disabled' }));
-          return;
-        }
-        const pem = buildDeterministicLocalCaPem(this.#lanHost);
-        res.writeHead(200, {
-          'Content-Type': 'application/x-pem-file',
-          'Content-Disposition': 'attachment; filename="socrates-local-ca.crt"',
-          'Cache-Control': 'no-store',
-        });
-        res.end(pem);
-        return;
-      }
-
-      if (method === 'POST' && urlPath === '/capture') {
+      if (method === 'POST' && this.#matchSessionPath(urlPath, '/capture')) {
         const contentTypeHeader = String(req.headers['content-type'] ?? '');
         const lowerCt = contentTypeHeader.toLowerCase();
-        // Allow slightly larger raw body for multipart/base64 overhead, then enforce exact 10MB decoded limit
-        const rawBody = await readRequestBodyBounded(req, MAX_SNAPSHOT_BYTES + 512 * 1024);
+        const isEnvelope =
+          lowerCt.includes('multipart/form-data') ||
+          lowerCt.includes('application/json');
+        const maxBody = isEnvelope
+          ? MAX_MULTIPART_ENVELOPE_BYTES
+          : MAX_SNAPSHOT_BYTES;
+        const rawBody = await readRequestBodyBounded(req, maxBody);
 
         let snapshot: PaperSnapshot;
         if (lowerCt.includes('multipart/form-data')) {
@@ -432,22 +547,39 @@ export class PaperBridgeService {
         return;
       }
 
+      // Reject unauthorized /capture or wrong-token /s/... paths with 401; others (including / and /ca.crt) with 404
+      if (urlPath === '/capture' || urlPath.startsWith('/s/')) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            code: 'UNAUTHORIZED_SESSION_TOKEN',
+            error: 'Valid session capability token required',
+          }),
+        );
+        return;
+      }
+
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Not found' }));
     } catch (err) {
       if (err instanceof PaperBridgeError) {
-        res.writeHead(err.statusCode, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, code: err.code, error: err.message }));
+        if (!res.headersSent) {
+          res.writeHead(err.statusCode, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, code: err.code, error: err.message }));
+        }
         return;
       }
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          ok: false,
-          code: 'INTERNAL_ERROR',
-          error: err instanceof Error ? err.message : 'Internal server error',
-        }),
-      );
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            code: 'INTERNAL_ERROR',
+            error: err instanceof Error ? err.message : 'Internal server error',
+          }),
+        );
+      }
     }
   }
 }

@@ -34,7 +34,7 @@ Every subsystem and PR must obey these 8 invariants:
 socrates/
 ├── LICENSE                         # MIT (TwoRivers Technologies)
 ├── README.md                       # Public overview & quickstart
-├── AGENTS.md           # Agent handbook & locked invariants
+├── AGENTS.md                       # Agent handbook & locked invariants
 ├── package.json                    # npm workspaces
 ├── tsconfig.base.json
 ├── docs/
@@ -190,7 +190,7 @@ Deterministic TypeScript state machines enforcing strict Zod JSON turn schemas:
 - **Zero-Copy RPC over `MessageChannelMain`:** `viz.load` (Transferable `ArrayBuffer`), `viz.toggleLabels` (Presentation Defense strips all labels!), `viz.highlightPart` (AI Tutor points live), `viz.explode`, `viz.setSlicePlane`, `viz.setAnimationPhase`, `viz.setStep`, `viz.focusCamera`, `viz.snapshot`, `code.run` ↔ `viz.ready`, `viz.partHover`, `viz.partClick`, `viz.stateChanged`, `code.runResult`.
 
 ### Stack Decision Note — Blood Language Evaluation (2026-12-24)
-- Evaluated `anomalyco/blood` (`v0.0.22` pre-alpha, full report in `<internal-research>/2026-12-24-blood-language-for-socrates.md`).
+- Evaluated `anomalyco/blood` (`v0.0.22` pre-alpha).
 - **Decision:** Keep the locked **TS/Node Local Core Engine + Thin Electron Shell**. Blood's unaudited TLS/crypto (*"Do not use in production"*), pre-alpha ownership gaps, lack of `VACUUM INTO` in `bsqlite`, absence of 3D/glTF/CAD/WebRTC/rich-text ecosystems, experimental Windows support, and tiny contributor pool make it unsuitable as Socrates's app stack.
 - **Future optional side-door (M3+):** Because our Core Engine & Visualizer Host already support isolated WASM modules and sidecars, Blood's compact Wasm output (25–27% smaller than Rust) can be reconsidered strictly for isolated pure-compute plugins once Blood reaches stability & security audits.
 

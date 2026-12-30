@@ -1,25 +1,40 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
+import { CoursePackageValidationError } from './package-loader.js';
 import {
+  assertNoSymlinkInside,
   assertShareableCoursePrivacy,
-  CoursePackageValidationError,
-} from './package-loader.js';
+  PrivacyBoundaryViolationError,
+  toPosixRelative,
+} from './privacy-guard.js';
 
 export interface ExportCourseResult {
   exportedPath: string;
   fileCount: number;
 }
 
-function copyShareableRecursive(srcDir: string, destDir: string): number {
+function copyShareableRecursive(
+  srcDir: string,
+  destDir: string,
+  rootSrcDir: string = srcDir,
+): number {
   fs.mkdirSync(destDir, { recursive: true });
   let count = 0;
   const entries = fs.readdirSync(srcDir, { withFileTypes: true });
   for (const entry of entries) {
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
+    if (entry.isSymbolicLink()) {
+      const relPosix = toPosixRelative(rootSrcDir, srcPath);
+      throw new PrivacyBoundaryViolationError(
+        relPosix,
+        `Symbolic link is forbidden during course export: ${relPosix}`,
+      );
+    }
+    assertNoSymlinkInside(rootSrcDir, srcPath);
     if (entry.isDirectory()) {
-      count += copyShareableRecursive(srcPath, destPath);
+      count += copyShareableRecursive(srcPath, destPath, rootSrcDir);
     } else if (entry.isFile()) {
       fs.copyFileSync(srcPath, destPath);
       count += 1;

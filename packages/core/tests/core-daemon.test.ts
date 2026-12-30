@@ -149,12 +149,14 @@ describe('@socrates/core daemon & SQLite single-writer kernel', () => {
       '0001_init.sql',
       '0002_pedagogy_udr.sql',
       '0003_wave2.sql',
+      '0004_security_grounding.sql',
     ]);
     expect(first.alreadyApplied).toEqual([]);
     expect(first.allVersions).toEqual([
       '0001_init.sql',
       '0002_pedagogy_udr.sql',
       '0003_wave2.sql',
+      '0004_security_grounding.sql',
     ]);
 
     const db = new Database(first.dbPath);
@@ -175,6 +177,7 @@ describe('@socrates/core daemon & SQLite single-writer kernel', () => {
       '0001_init.sql',
       '0002_pedagogy_udr.sql',
       '0003_wave2.sql',
+      '0004_security_grounding.sql',
     ]);
 
     // Checksum drift detection

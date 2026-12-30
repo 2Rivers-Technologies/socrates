@@ -829,7 +829,110 @@ export const CoreRpcSchemas = {
   },
   'authoring.publishDraft': {
     params: z.object({
-      draft: z.record(z.string(), z.unknown()),
+      draft: z.object({
+        draftId: z.string().min(1),
+        courseSlug: z
+          .string()
+          .min(1)
+          .max(80)
+          .regex(/^[a-z0-9][a-z0-9-_]*$/, 'Invalid courseSlug'),
+        courseTitle: z.string().min(1),
+        domain: z.string().min(1),
+        defaultQuestionFormat: QuestionFormatSchema,
+        generatedBy: z.enum(['llm_ttm', 'deterministic_ttm']),
+        sources: z.array(
+          z.object({
+            id: z.string().min(1),
+            title: z.string().min(1),
+            kind: z.enum(['pdf', 'course_lesson', 'user_note', 'official_key']),
+            sha256: z.string().min(1),
+            rawText: z.string(),
+            openLicensed: z.boolean().optional(),
+          }),
+        ),
+        concepts: z.array(
+          z.object({
+            id: z.string().min(1),
+            slug: z.string().min(1),
+            title: z.string().min(1),
+            targetLevel: z.number().int().min(1).max(5),
+            summary: z.string(),
+            workedExample: z.object({
+              problem: z.string(),
+              steps: z.array(z.string()),
+              finalAnswer: z.string(),
+              fadedPrompt: z.string(),
+            }),
+            propositions: z.array(
+              z.object({
+                id: z.string().min(1),
+                kind: z.enum(['fact', 'mechanism', 'procedure', 'heuristic', 'misconception']),
+                statement: z.string(),
+                correction: z.string().nullable(),
+                sourceId: z.string().min(1),
+                locator: z.string(),
+                excerpt: z.string(),
+                matchScore: z.number().min(0).max(1),
+                verified: z.boolean(),
+              }),
+            ),
+          }),
+        ),
+        edges: z.array(
+          z.object({
+            fromConceptId: z.string().min(1),
+            toConceptId: z.string().min(1),
+            relation: z.enum(['requires', 'related', 'contrasts_with', 'part_of']),
+            weight: z.number(),
+          }),
+        ),
+        questions: z.array(
+          z.object({
+            id: z.string().min(1),
+            conceptId: z.string().min(1),
+            kind: z.enum(['mcq', 'clinical_vignette', 'short_answer', 'anki_cloze', 'anki_basic']),
+            interactionType: z.string(),
+            stem: z.string(),
+            options: z.array(z.string()),
+            correctAnswer: z.string(),
+            explanation: z.string(),
+            sourceId: z.string().min(1),
+            sourceLocator: z.string(),
+            sourceExcerpt: z.string(),
+            matchScore: z.number().min(0).max(1),
+            verified: z.boolean(),
+          }),
+        ),
+        lessons: z.array(
+          z.object({
+            lessonUuid: z.string().min(1),
+            order: z.number().int().nonnegative(),
+            title: z.string().min(1),
+            relativePath: z
+              .string()
+              .min(1)
+              .refine(
+                (p) =>
+                  !p.includes('\0') &&
+                  !p.includes('\\') &&
+                  !p.startsWith('/') &&
+                  !p.split('/').includes('..') &&
+                  /^lessons\/[A-Za-z0-9._/-]+\.md$/.test(p),
+                'lesson.relativePath must stay inside lessons/*.md without traversal',
+              ),
+            conceptIds: z.array(z.string()),
+            markdown: z.string(),
+          }),
+        ),
+        stats: z.object({
+          totalPropositions: z.number().int().nonnegative(),
+          verifiedPropositions: z.number().int().nonnegative(),
+          totalQuestions: z.number().int().nonnegative(),
+          verifiedQuestions: z.number().int().nonnegative(),
+          rejectedUnverifiedCount: z.number().int().nonnegative(),
+          dagCyclesRemoved: z.number().int().nonnegative(),
+        }),
+      }),
     }),
     result: z.object({
       courseId: z.string(),
@@ -996,6 +1099,12 @@ export const PRIVILEGED_MAIN_ONLY_METHODS: ReadonlySet<string> = new Set<CoreRpc
   'secrets.inject',
   'secrets.clear',
   'engine.shutdown',
+  'shell.setOptIn',
+  'shell.execCommand',
+  'courses.importFolder',
+  'courses.exportFolder',
+  'backup.runNow',
+  'registry.lintCourseDir',
 ]);
 
 export const RENDERER_ALLOWED_METHODS: ReadonlySet<string> = new Set<CoreRpcMethod>([
@@ -1009,13 +1118,10 @@ export const RENDERER_ALLOWED_METHODS: ReadonlySet<string> = new Set<CoreRpcMeth
   'courses.seedDemo',
   'courses.listLessons',
   'courses.getLesson',
-  'courses.importFolder',
-  'courses.exportFolder',
   'fsrs.getDueQueue',
   'fsrs.submitReview',
   'importers.importMirJsonl',
   'importers.importAnkiJson',
-  'backup.runNow',
   'study.startSession',
   'study.submitTurn',
   'margins.list',
@@ -1047,8 +1153,6 @@ export const RENDERER_ALLOWED_METHODS: ReadonlySet<string> = new Set<CoreRpcMeth
   'paper.listSnapshots',
   'paper.submitSnapshot',
   'shell.getPolicy',
-  'shell.setOptIn',
-  'shell.execCommand',
   'shell.resetWorkspace',
   'media.listStoryboards',
   'media.compileStoryboard',
@@ -1057,7 +1161,6 @@ export const RENDERER_ALLOWED_METHODS: ReadonlySet<string> = new Set<CoreRpcMeth
   'lan.getConfig',
   'lan.validateEndpoint',
   'registry.listCatalog',
-  'registry.lintCourseDir',
   'registry.installCourse',
   'milestones.getProgress',
   'milestones.upsert',

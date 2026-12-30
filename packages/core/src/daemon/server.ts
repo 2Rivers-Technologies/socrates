@@ -23,8 +23,11 @@ export interface StartCoreDaemonOptions {
   dataDir: string;
   socketPath?: string;
   migrationsDir?: string;
+  ipcAuthToken?: string;
   onShutdown?: (reason?: string) => void;
 }
+
+export type CoreDaemonOptions = StartCoreDaemonOptions;
 
 export interface CoreDaemonHandle {
   socketPath: string;
@@ -49,6 +52,7 @@ export async function startCoreDaemon(
   let writerQueue: SingleWriterQueue | null = null;
   let transport: CoreTransport | null = null;
   let mcpServer: LocalMcpServer | null = null;
+  let router: CoreRpcRouter | null = null;
   const secretsStore = new SecretsStore();
 
   let shutdownPromise: Promise<void> | null = null;
@@ -61,6 +65,16 @@ export async function startCoreDaemon(
         secretsStore.clear();
       } catch {
         // ignore
+      }
+      if (
+        router &&
+        typeof (router as unknown as { close?: () => Promise<void> | void }).close === 'function'
+      ) {
+        try {
+          await (router as unknown as { close: () => Promise<void> | void }).close();
+        } catch {
+          // ignore
+        }
       }
       if (mcpServer && mcpServer.isRunning) {
         try {
@@ -162,7 +176,7 @@ export async function startCoreDaemon(
       await mcpServer.start();
     }
 
-    const router = new CoreRpcRouter({
+    router = new CoreRpcRouter({
       dataDir: options.dataDir,
       dbPath: migrationResult.dbPath,
       appliedMigrations: migrationResult.allVersions,
@@ -184,7 +198,9 @@ export async function startCoreDaemon(
       },
     });
 
-    transport = new CoreTransport(socketPath, router);
+    transport = new CoreTransport(socketPath, router, {
+      ipcAuthToken: options.ipcAuthToken,
+    });
     await transport.start();
 
     return {

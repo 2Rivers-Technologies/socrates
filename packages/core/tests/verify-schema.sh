@@ -6,6 +6,7 @@ MIGRATIONS_DIR="$SCRIPT_DIR/../migrations"
 MIGRATION_0001="$MIGRATIONS_DIR/0001_init.sql"
 MIGRATION_0002="$MIGRATIONS_DIR/0002_pedagogy_udr.sql"
 MIGRATION_0003="$MIGRATIONS_DIR/0003_wave2.sql"
+MIGRATION_0004="$MIGRATIONS_DIR/0004_security_grounding.sql"
 TMP_DB="$(mktemp "${TMPDIR:-/tmp}/socrates-schema-test-XXXXXX.sqlite")"
 trap 'rm -f "$TMP_DB" "$TMP_DB-wal" "$TMP_DB-shm"' EXIT
 
@@ -64,13 +65,15 @@ expect_fail() {
   echo "PASS (blocked as expected): $label"
 }
 
-echo "1) Applying 0001_init.sql, 0002_pedagogy_udr.sql, 0003_wave2.sql in order..."
+echo "1) Applying 0001_init.sql, 0002_pedagogy_udr.sql, 0003_wave2.sql, 0004_security_grounding.sql in order..."
 exec_sqlite_file "$MIGRATION_0001"
 echo "PASS: 0001_init.sql applied cleanly"
 exec_sqlite_file "$MIGRATION_0002"
 echo "PASS: 0002_pedagogy_udr.sql applied cleanly"
 exec_sqlite_file "$MIGRATION_0003"
 echo "PASS: 0003_wave2.sql applied cleanly"
+exec_sqlite_file "$MIGRATION_0004"
+echo "PASS: 0004_security_grounding.sql applied cleanly"
 
 echo "2) Seeding course, source, concepts, proposition, question..."
 run_sql "
@@ -183,5 +186,19 @@ SA_COUNT="$(run_sql "SELECT COUNT(*) FROM sycophancy_audit_logs WHERE id = 'sa1'
   exit 1
 }
 echo "PASS: Wave 2 tables (weekly_milestones, kg_implicit_reinforcements, dkt_vertical_models, sycophancy_audit_logs) & constraints verified"
+
+echo "9) Verifying MED-05 (AFTER UPDATE match_score < 0.85 retracts & suspends FSRS card)..."
+run_sql "
+INSERT INTO propositions (id, concept_id, kind, statement, correction, verification_status, confidence_when_errored, deprecated_at, created_at, updated_at)
+  VALUES ('p_upd','k2','fact','Preload stretch law',NULL,'verified_source',NULL,NULL,'2026-12-17T00:00:00Z','2026-12-17T00:00:00Z');
+INSERT INTO proposition_sources (proposition_id, source_id, locator, excerpt, match_score)
+  VALUES ('p_upd','s1','Ch.1 · p.14','Preload stretch law',0.95);
+INSERT INTO fsrs_cards (id, course_id, concept_id, proposition_id, question_id, card_type, state, due_at, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, last_review_at, suspended, suspend_reason)
+  VALUES ('f_upd',NULL,'k2','p_upd',NULL,'dynamic_recall',0,'2026-12-18T00:00:00Z',1.0,5.0,0,1,1,0,NULL,0,NULL);
+UPDATE proposition_sources SET match_score = 0.50 WHERE proposition_id = 'p_upd';
+"
+UPD_SUSPENDED="$(run_sql "SELECT suspended || ':' || suspend_reason FROM fsrs_cards WHERE id = 'f_upd';")"
+[ "$UPD_SUSPENDED" = "1:proposition_retracted" ] || { echo "FAIL: expected 1:proposition_retracted on match_score drop, got $UPD_SUSPENDED"; exit 1; }
+echo "PASS: MED-05 (UPDATE match_score < 0.85 auto-retracts proposition & suspends FSRS card)"
 
 echo "ALL SOCRATES SCHEMA VERIFICATION CHECKS PASSED."

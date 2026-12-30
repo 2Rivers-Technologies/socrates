@@ -54,14 +54,35 @@ interface PassphraseVaultEnvelope {
   ciphertextB64: string;
 }
 
-export class VaultAuthError extends Error {
+export const VAULT_ARGON2_BOUNDS = {
+  minSaltBytes: 16,
+  maxSaltBytes: 64,
+  ivBytes: 12,
+  authTagBytes: 16,
+  dkLenBytes: 32,
+  minTimeCost: 1,
+  maxTimeCost: 16,
+  minMemoryKiB: 8192,
+  maxMemoryKiB: 524288,
+  minParallelism: 1,
+  maxParallelism: 8,
+} as const;
+
+export class VaultError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'VaultError';
+  }
+}
+
+export class VaultAuthError extends VaultError {
   constructor(message: string) {
     super(message);
     this.name = 'VaultAuthError';
   }
 }
 
-export class VaultLockedError extends Error {
+export class VaultLockedError extends VaultError {
   constructor(message: string) {
     super(message);
     this.name = 'VaultLockedError';
@@ -241,6 +262,63 @@ export class VaultService {
     return this.getStatus();
   }
 
+  private validateEnvelopeBeforeKdf(
+    envelope: PassphraseVaultEnvelope,
+    salt: Buffer,
+    iv: Buffer,
+    authTag: Buffer,
+  ): void {
+    const { t, m, p, dkLen } = envelope.params;
+    const minMemoryKiB = Math.min(VAULT_ARGON2_BOUNDS.minMemoryKiB, this.argon2Params.m);
+
+    if (
+      salt.length < VAULT_ARGON2_BOUNDS.minSaltBytes ||
+      salt.length > VAULT_ARGON2_BOUNDS.maxSaltBytes
+    ) {
+      throw new VaultError(
+        `Invalid vault salt length: ${salt.length} bytes (expected ${VAULT_ARGON2_BOUNDS.minSaltBytes}-${VAULT_ARGON2_BOUNDS.maxSaltBytes}).`,
+      );
+    }
+    if (iv.length !== VAULT_ARGON2_BOUNDS.ivBytes) {
+      throw new VaultError(
+        `Invalid vault IV length: ${iv.length} bytes (expected ${VAULT_ARGON2_BOUNDS.ivBytes}).`,
+      );
+    }
+    if (authTag.length !== VAULT_ARGON2_BOUNDS.authTagBytes) {
+      throw new VaultError(
+        `Invalid vault GCM auth tag length: ${authTag.length} bytes (expected ${VAULT_ARGON2_BOUNDS.authTagBytes}).`,
+      );
+    }
+    if (dkLen !== VAULT_ARGON2_BOUNDS.dkLenBytes) {
+      throw new VaultError(
+        `Invalid Argon2id dkLen: ${String(dkLen)} (expected ${VAULT_ARGON2_BOUNDS.dkLenBytes}).`,
+      );
+    }
+    if (
+      !Number.isInteger(t) ||
+      t < VAULT_ARGON2_BOUNDS.minTimeCost ||
+      t > VAULT_ARGON2_BOUNDS.maxTimeCost
+    ) {
+      throw new VaultError(
+        `Invalid Argon2id time cost t=${String(t)} (expected integer ${VAULT_ARGON2_BOUNDS.minTimeCost}-${VAULT_ARGON2_BOUNDS.maxTimeCost}).`,
+      );
+    }
+    if (!Number.isInteger(m) || m < minMemoryKiB || m > VAULT_ARGON2_BOUNDS.maxMemoryKiB) {
+      throw new VaultError(
+        `Invalid Argon2id memory cost m=${String(m)} (expected integer ${minMemoryKiB}-${VAULT_ARGON2_BOUNDS.maxMemoryKiB}).`,
+      );
+    }
+    if (
+      !Number.isInteger(p) ||
+      p < VAULT_ARGON2_BOUNDS.minParallelism ||
+      p > VAULT_ARGON2_BOUNDS.maxParallelism
+    ) {
+      throw new VaultError(
+        `Invalid Argon2id parallelism p=${String(p)} (expected integer ${VAULT_ARGON2_BOUNDS.minParallelism}-${VAULT_ARGON2_BOUNDS.maxParallelism}).`,
+      );
+    }
+  }
+
   unlockPassphraseVault(passphrase: string): VaultStatus {
     if (this.useOsKeychain) {
       return this.getStatus();
@@ -275,6 +353,9 @@ export class VaultService {
     const authTag = Buffer.from(envelope.authTagB64, 'base64');
     const ciphertext = Buffer.from(envelope.ciphertextB64, 'base64');
 
+    // MED-06: Validate envelope parameters & buffer sizes BEFORE running argon2id
+    this.validateEnvelopeBeforeKdf(envelope, salt, iv, authTag);
+
     const derived = argon2id(passphrase, salt, {
       t: envelope.params.t,
       m: envelope.params.m,
@@ -282,14 +363,18 @@ export class VaultService {
       dkLen: envelope.params.dkLen,
     });
 
+    let plaintextBuf: Buffer | null = null;
     try {
-      const decipher = crypto.createDecipheriv('aes-256-gcm', derived, iv);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', derived, iv, {
+        authTagLength: VAULT_ARGON2_BOUNDS.authTagBytes,
+      });
       decipher.setAAD(VAULT_AAD);
       decipher.setAuthTag(authTag);
-      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString(
-        'utf8',
-      );
-      const parsed = JSON.parse(plaintext) as unknown;
+      plaintextBuf = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+      const parsed = JSON.parse(plaintextBuf.toString('utf8')) as unknown;
+
+      this.derivedKey?.fill(0);
+      this.activeSalt?.fill(0);
 
       this.derivedKey = derived;
       this.activeSalt = salt;
@@ -298,7 +383,10 @@ export class VaultService {
       this.unlocked = true;
       return this.getStatus();
     } catch {
+      derived.fill(0);
       throw new VaultAuthError('Incorrect passphrase or tampered vault.');
+    } finally {
+      plaintextBuf?.fill(0);
     }
   }
 
@@ -306,12 +394,20 @@ export class VaultService {
     if (!this.derivedKey || !this.activeSalt) {
       throw new VaultLockedError('Passphrase vault is locked.');
     }
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', this.derivedKey, iv);
+    const iv = crypto.randomBytes(VAULT_ARGON2_BOUNDS.ivBytes);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.derivedKey, iv, {
+      authTagLength: VAULT_ARGON2_BOUNDS.authTagBytes,
+    });
     cipher.setAAD(VAULT_AAD);
     const plaintext = Buffer.from(JSON.stringify(this.secrets), 'utf8');
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const authTag = cipher.getAuthTag();
+    let ciphertext: Buffer;
+    let authTag: Buffer;
+    try {
+      ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+      authTag = cipher.getAuthTag();
+    } finally {
+      plaintext.fill(0);
+    }
 
     const envelope: PassphraseVaultEnvelope = {
       version: 1,
@@ -363,6 +459,46 @@ export class VaultService {
       this.persistPassphraseVault();
     }
     return this.getStatus();
+  }
+
+  /**
+   * MED-06: Zero derived key material in RAM and clear in-memory secrets.
+   */
+  lock(): void {
+    if (this.derivedKey) {
+      this.derivedKey.fill(0);
+      this.derivedKey = null;
+    }
+    if (this.activeSalt) {
+      this.activeSalt.fill(0);
+      this.activeSalt = null;
+    }
+    for (const key of Object.keys(this.secrets)) {
+      delete this.secrets[key];
+    }
+    this.secrets = {};
+    if (!this.useOsKeychain) {
+      this.unlocked = false;
+    }
+  }
+
+  /**
+   * MED-06: Permanently dispose vault state on application shutdown.
+   */
+  dispose(): void {
+    if (this.derivedKey) {
+      this.derivedKey.fill(0);
+      this.derivedKey = null;
+    }
+    if (this.activeSalt) {
+      this.activeSalt.fill(0);
+      this.activeSalt = null;
+    }
+    for (const key of Object.keys(this.secrets)) {
+      delete this.secrets[key];
+    }
+    this.secrets = {};
+    this.unlocked = false;
   }
 
   /**

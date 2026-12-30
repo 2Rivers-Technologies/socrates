@@ -307,18 +307,25 @@ describe('Wave 2A — M1.1 / M2 / M3 Core Subsystems & RPC Integration', () => {
     }>(socketPath, 'paper.startBridge', { enableLocalHttpsCa: true });
     expect(status.ok).toBe(true);
     expect(status.result!.running).toBe(true);
-    expect(status.result!.lanHttpUrl).toMatch(/^http:\/\//);
-    expect(status.result!.caCertUrl).toMatch(/\/ca\.crt$/);
+    expect(status.result!.lanHttpUrl).toMatch(/^http:\/\/[^/]+\/s\/[0-9a-f]{32}$/);
+    expect(status.result!.caCertUrl).toBeNull();
 
-    const baseUrl = status.result!.lanHttpUrl!;
+    const sessionUrl = status.result!.lanHttpUrl!;
+    const originUrl = new URL(sessionUrl).origin;
 
-    // GET /ca.crt
-    const caRes = await fetch(`${baseUrl}/ca.crt`);
-    expect(caRes.status).toBe(200);
-    const caPem = await caRes.text();
-    expect(caPem).toContain('BEGIN CERTIFICATE');
+    // Fake /ca.crt endpoint is removed (404)
+    const caRes = await fetch(`${originUrl}/ca.crt`);
+    expect(caRes.status).toBe(404);
 
-    // POST /capture with multipart/form-data
+    // Unauthenticated /capture is rejected (401)
+    const unauthUpload = await fetch(`${originUrl}/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    });
+    expect(unauthUpload.status).toBe(401);
+
+    // POST /s/<token>/capture with multipart/form-data
     const boundary = '----SocratesPaperBoundary123';
     const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const multipartBody = Buffer.concat([
@@ -328,15 +335,15 @@ describe('Wave 2A — M1.1 / M2 / M3 Core Subsystems & RPC Integration', () => {
       fakePng,
       Buffer.from(`\r\n--${boundary}--\r\n`),
     ]);
-    const uploadRes = await fetch(`${baseUrl}/capture`, {
+    const uploadRes = await fetch(`${sessionUrl}/capture`, {
       method: 'POST',
       headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
       body: multipartBody,
     });
     expect(uploadRes.status).toBe(201);
 
-    // POST /capture with raw image/jpeg
-    const rawRes = await fetch(`${baseUrl}/capture`, {
+    // POST /s/<token>/capture with raw image/jpeg
+    const rawRes = await fetch(`${sessionUrl}/capture`, {
       method: 'POST',
       headers: { 'Content-Type': 'image/jpeg' },
       body: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
@@ -549,13 +556,26 @@ describe('Wave 2A — M1.1 / M2 / M3 Core Subsystems & RPC Integration', () => {
     expect(lanBad.ok).toBe(true);
     expect(lanBad.result!.valid).toBe(false);
 
-    const lanTsGood = await rpcCall<{ valid: boolean }>(
+    const lanTsPlaintextRejected = await rpcCall<{ valid: boolean }>(
       socketPath,
       'lan.validateEndpoint',
       {
         enabled: true,
         mode: 'tailscale',
         endpointUrl: 'http://100.88.12.4:8443',
+        rejectPlaintext: true,
+      },
+    );
+    expect(lanTsPlaintextRejected.ok).toBe(true);
+    expect(lanTsPlaintextRejected.result!.valid).toBe(false);
+
+    const lanTsGood = await rpcCall<{ valid: boolean }>(
+      socketPath,
+      'lan.validateEndpoint',
+      {
+        enabled: true,
+        mode: 'tailscale',
+        endpointUrl: 'https://100.88.12.4:8443',
         rejectPlaintext: true,
       },
     );

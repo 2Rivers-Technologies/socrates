@@ -14,32 +14,20 @@ import {
   normalizeForGrounding,
   verifyExcerptAgainstSource,
 } from '../grounding/verifier.js';
+import {
+  assertNoSymlinkInside,
+  assertShareableCoursePrivacy,
+  FORBIDDEN_PRIVATE_PATTERNS,
+  PrivacyBoundaryViolationError,
+  toPosixRelative,
+} from './privacy-guard.js';
 
-export const FORBIDDEN_PRIVATE_PATTERNS: readonly RegExp[] = [
-  /(^|\/)knowledge\.db(-wal|-shm)?$/i,
-  /-wal$/i,
-  /-shm$/i,
-  /(^|\/)secrets\.vault\.enc$/i,
-  /(^|\/)secrets\.keychain\.enc$/i,
-  /(^|\/)private(\/|$)/i,
-  /(^|\/)margins(\/|$)/i,
-  /(^|\/)recordings(\/|$)/i,
-  /(^|\/)copyrighted-sources(\/|$)/i,
-  /(^|\/)\.env(\..+)?$/i,
-];
-
-export class PrivacyBoundaryViolationError extends Error {
-  readonly code = 'PRIVACY_BOUNDARY_VIOLATION';
-  readonly offendingPath: string;
-
-  constructor(offendingPath: string) {
-    super(
-      `Hard privacy boundary violation: forbidden private path "${offendingPath}" cannot be inside a shareable course package`,
-    );
-    this.name = 'PrivacyBoundaryViolationError';
-    this.offendingPath = offendingPath;
-  }
-}
+export {
+  assertNoSymlinkInside,
+  assertShareableCoursePrivacy,
+  FORBIDDEN_PRIVATE_PATTERNS,
+  PrivacyBoundaryViolationError,
+};
 
 export class CoursePackageValidationError extends Error {
   readonly code = 'COURSE_PACKAGE_VALIDATION_ERROR';
@@ -143,38 +131,6 @@ const QuestionJsonlLineSchema = z.object({
   tags: z.array(z.string()).default([]),
 });
 
-function toPosixRelative(rootDir: string, fullPath: string): string {
-  return path.relative(rootDir, fullPath).split(path.sep).join('/');
-}
-
-/**
- * Recursively walks dirPath and throws PrivacyBoundaryViolationError if any
- * forbidden private file or folder is present.
- */
-export function assertShareableCoursePrivacy(dirPath: string): void {
-  if (!fs.existsSync(dirPath)) {
-    throw new CoursePackageValidationError(`Course directory does not exist: ${dirPath}`);
-  }
-
-  const walk = (currentDir: string): void => {
-    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(currentDir, entry.name);
-      const relPosix = toPosixRelative(dirPath, fullPath);
-      for (const pattern of FORBIDDEN_PRIVATE_PATTERNS) {
-        if (pattern.test(relPosix) || pattern.test(entry.name)) {
-          throw new PrivacyBoundaryViolationError(relPosix);
-        }
-      }
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      }
-    }
-  };
-
-  walk(dirPath);
-}
-
 function unquoteYamlScalar(raw: string): string {
   const trimmed = raw.trim();
   if (
@@ -254,15 +210,27 @@ export function parseLessonMarkdown(rawMarkdown: string): {
   };
 }
 
-function copyDirectoryRecursive(srcDir: string, destDir: string): number {
+function copyDirectoryRecursive(
+  srcDir: string,
+  destDir: string,
+  rootSrcDir: string = srcDir,
+): number {
   fs.mkdirSync(destDir, { recursive: true });
   let count = 0;
   const entries = fs.readdirSync(srcDir, { withFileTypes: true });
   for (const entry of entries) {
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
+    if (entry.isSymbolicLink()) {
+      const relPosix = toPosixRelative(rootSrcDir, srcPath);
+      throw new PrivacyBoundaryViolationError(
+        relPosix,
+        `Symbolic link is forbidden inside shareable course package: ${relPosix}`,
+      );
+    }
+    assertNoSymlinkInside(rootSrcDir, srcPath);
     if (entry.isDirectory()) {
-      count += copyDirectoryRecursive(srcPath, destPath);
+      count += copyDirectoryRecursive(srcPath, destPath, rootSrcDir);
     } else if (entry.isFile()) {
       fs.copyFileSync(srcPath, destPath);
       count += 1;
@@ -304,11 +272,29 @@ interface ValidatedPackageData {
 }
 
 function resolveInsidePackage(packageDir: string, relPath: string): string {
-  const resolved = path.resolve(packageDir, relPath);
-  const rootWithSep = packageDir.endsWith(path.sep) ? packageDir : packageDir + path.sep;
-  if (resolved !== packageDir && !resolved.startsWith(rootWithSep)) {
+  if (
+    typeof relPath !== 'string' ||
+    relPath.trim().length === 0 ||
+    relPath.includes('\0') ||
+    /^[A-Za-z]:/.test(relPath) ||
+    /^[/\\]/.test(relPath)
+  ) {
     throw new CoursePackageValidationError(`Path traversal detected: ${relPath}`);
   }
+  const segments = relPath.split(/[/\\]/);
+  if (segments.some((seg) => seg === '..')) {
+    throw new CoursePackageValidationError(`Path traversal detected: ${relPath}`);
+  }
+
+  const resolvedRoot = path.resolve(packageDir);
+  const resolved = path.resolve(resolvedRoot, relPath);
+  const rootWithSep = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+  if (resolved !== resolvedRoot && !resolved.startsWith(rootWithSep)) {
+    throw new CoursePackageValidationError(`Path traversal detected: ${relPath}`);
+  }
+
+  // Reject any symlink at target or intermediate segments, and verify realpath containment.
+  assertNoSymlinkInside(resolvedRoot, resolved);
   return resolved;
 }
 

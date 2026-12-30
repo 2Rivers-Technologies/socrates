@@ -93,6 +93,27 @@ export class ProviderBadRequestError extends Error {
 
 export type FetchImpl = typeof fetch;
 
+export const REDACTED_KEY = '[REDACTED_KEY]';
+export const REDACTED_VALUE = '[REDACTED]';
+
+/**
+ * Redact API keys, bearer tokens, and key-bearing query/header fragments from
+ * text that may be surfaced in errors, logs, or fallback trails.
+ */
+export function redactSecrets(text: string): string {
+  return String(text)
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, REDACTED_KEY)
+    .replace(/AIza[A-Za-z0-9_-]{16,}/g, REDACTED_KEY)
+    .replace(/GOCSPX-[A-Za-z0-9_-]{8,}/g, REDACTED_KEY)
+    .replace(/AQ\.[A-Za-z0-9._-]{16,}/g, REDACTED_KEY)
+    .replace(/([?&]key=)[^&\s"']+/gi, `$1${REDACTED_VALUE}`)
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]{12,}/gi, `$1${REDACTED_VALUE}`)
+    .replace(
+      /(x-goog-api-key["':\s=]+)[A-Za-z0-9._-]{12,}/gi,
+      `$1${REDACTED_VALUE}`,
+    );
+}
+
 function isQuotaBody(bodyText: string): boolean {
   const lower = bodyText.toLowerCase();
   return (
@@ -111,7 +132,7 @@ function classifyHttpError(
   status: number,
   bodyText: string,
 ): Error {
-  const summary = `${providerId} HTTP ${status}: ${bodyText.slice(0, 300)}`;
+  const summary = `${providerId} HTTP ${status}: ${redactSecrets(bodyText).slice(0, 300)}`;
   if (status === 429 || status === 402 || isQuotaBody(bodyText)) {
     return new QuotaExhaustedError(providerId, summary, status);
   }
@@ -153,7 +174,7 @@ async function fetchWithTimeout(
     const message = err instanceof Error ? err.message : String(err);
     throw new ProviderNetworkError(
       providerId,
-      `${providerId} network error: ${message}`,
+      `${providerId} network error: ${redactSecrets(message)}`,
     );
   } finally {
     clearTimeout(timer);
@@ -456,13 +477,16 @@ export class GeminiAdapter implements LlmAdapter {
     }
 
     const payload = buildGeminiGenerateContentPayload(request);
-    const url = `${this.baseUrl}/models/${encodeURIComponent(request.modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = `${this.baseUrl}/models/${encodeURIComponent(request.modelId)}:generateContent`;
     const res = await fetchWithTimeout(
       this.fetchImpl,
       url,
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify(payload),
       },
       this.providerId,
@@ -636,7 +660,7 @@ export class VertexAiAdapter implements LlmAdapter {
       ) {
         throw new ProviderAuthError(
           this.providerId,
-          `vertex_ai OAuth2 HTTP ${res.status}: ${bodyText.slice(0, 300)}`,
+          `vertex_ai OAuth2 HTTP ${res.status}: ${redactSecrets(bodyText).slice(0, 300)}`,
           res.status,
         );
       }
@@ -728,7 +752,8 @@ export class VertexAiAdapter implements LlmAdapter {
 
       url = this.buildAdcEndpoint(request.modelId, effectiveProjectId);
     } else {
-      url = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(request.modelId)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+      url = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(request.modelId)}:generateContent`;
+      headers['x-goog-api-key'] = trimmedKey;
     }
 
     const res = await fetchWithTimeout(

@@ -44,11 +44,107 @@ function writeStderrError(code: string, message: string): void {
   );
 }
 
+function readIpcAuthTokenFromStdin(timeoutMs = 5000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let buffer = '';
+    let settled = false;
+
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      process.stdin.off('data', onData);
+      process.stdin.off('end', onEnd);
+      process.stdin.off('error', onError);
+    };
+
+    const parseTokenLine = (rawLine: string): string => {
+      const trimmed = rawLine.trim();
+      if (trimmed.length === 0) {
+        throw new Error('Empty IPC auth line received on stdin.');
+      }
+      if (trimmed.startsWith('{')) {
+        const parsed = JSON.parse(trimmed) as { ipcAuthToken?: unknown };
+        if (typeof parsed.ipcAuthToken !== 'string' || parsed.ipcAuthToken.trim().length === 0) {
+          throw new Error('Missing ipcAuthToken string in stdin JSON payload.');
+        }
+        return parsed.ipcAuthToken.trim();
+      }
+      return trimmed;
+    };
+
+    const finishWithLine = (line: string): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      try {
+        resolve(parseTokenLine(line));
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new Error(`Timed out waiting for IPC auth token on stdin after ${timeoutMs}ms.`));
+      }
+    }, timeoutMs);
+
+    const onData = (chunk: Buffer | string): void => {
+      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      const newlineIdx = buffer.indexOf('\n');
+      if (newlineIdx !== -1) {
+        finishWithLine(buffer.slice(0, newlineIdx));
+      }
+    };
+
+    const onEnd = (): void => {
+      if (!settled) {
+        if (buffer.trim().length > 0) {
+          finishWithLine(buffer);
+        } else {
+          settled = true;
+          cleanup();
+          reject(new Error('stdin reached EOF before IPC auth token was received.'));
+        }
+      }
+    };
+
+    const onError = (err: Error): void => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    };
+
+    process.stdin.on('data', onData);
+    process.stdin.once('end', onEnd);
+    process.stdin.once('error', onError);
+    process.stdin.resume();
+  });
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.dataDir) {
     writeStderrError('INVALID_ARGS', 'Missing required --data-dir argument');
     process.exit(1);
+  }
+
+  let ipcAuthToken: string | undefined;
+  if (process.env.SOCRATES_IPC_AUTH_STDIN === '1') {
+    try {
+      ipcAuthToken = await readIpcAuthTokenFromStdin();
+    } catch (err) {
+      writeStderrError(
+        'IPC_AUTH_STDIN_FAILED',
+        err instanceof Error ? err.message : 'Failed to read IPC auth token from stdin',
+      );
+      process.exit(1);
+    }
   }
 
   let shuttingDown = false;
@@ -74,7 +170,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => triggerShutdown(0));
   process.on('SIGINT', () => triggerShutdown(0));
 
-  if (args.exitOnStdinEof) {
+  if (args.exitOnStdinEof && !process.stdin.readableEnded) {
     process.stdin.resume();
     process.stdin.on('end', () => triggerShutdown(0));
     process.stdin.on('close', () => triggerShutdown(0));
@@ -84,6 +180,7 @@ async function main(): Promise<void> {
     handleRef = await startCoreDaemon({
       dataDir: args.dataDir,
       socketPath: args.socketPath,
+      ipcAuthToken,
       onShutdown: () => {
         shuttingDown = true;
         process.exit(0);

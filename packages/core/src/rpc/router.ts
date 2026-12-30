@@ -192,14 +192,96 @@ function validateNoteId(noteId: string): string {
   return noteId;
 }
 
-function sanitizeFts5Query(raw: string): string {
-  const tokens = raw
+export function sanitizeFts5Query(raw: string): string {
+  const stripped = raw.replace(/[\u0000-\u001F\u007F]/g, ' ');
+  const tokens = stripped
     .trim()
     .split(/\s+/)
     .map((t) => t.replace(/["*^():]/g, ''))
     .filter((t) => t.length > 0);
   if (tokens.length === 0) return '';
   return tokens.map((t) => `"${t}"`).join(' OR ');
+}
+
+function isBlockedMetadataOrLinkLocalHost(bareHost: string): boolean {
+  if (
+    bareHost === '0.0.0.0' ||
+    bareHost === '::' ||
+    bareHost === '0:0:0:0:0:0:0:0' ||
+    bareHost === 'metadata.google.internal' ||
+    bareHost === 'metadata.goog'
+  ) {
+    return true;
+  }
+  // IPv4 link-local / cloud metadata 169.254.0.0/16
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(bareHost)) {
+    return true;
+  }
+  // IPv4-mapped IPv6 link-local (both dotted and WHATWG canonicalized hex ::ffff:a9fe:xxxx)
+  if (
+    /^::ffff:169\.254\.\d{1,3}\.\d{1,3}$/i.test(bareHost) ||
+    /^::ffff:a9fe:[0-9a-f]{1,4}$/i.test(bareHost) ||
+    /^0:0:0:0:0:ffff:a9fe:[0-9a-f]{1,4}$/i.test(bareHost)
+  ) {
+    return true;
+  }
+  // IPv6 link-local fe80::/10
+  if (/^fe[89ab][0-9a-f]:/i.test(bareHost)) {
+    return true;
+  }
+  return false;
+}
+
+function isLoopbackHost(bareHost: string): boolean {
+  return (
+    bareHost === 'localhost' ||
+    bareHost === '127.0.0.1' ||
+    bareHost === '::1'
+  );
+}
+
+export function validateLocalLlmBaseUrl(raw: string, lanEnabled: boolean): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new CoreRpcError(
+      'INVALID_LOCAL_LLM_URL',
+      'localLlmBaseUrl cannot be empty',
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new CoreRpcError(
+      'INVALID_LOCAL_LLM_URL',
+      `Invalid localLlmBaseUrl: ${trimmed}`,
+    );
+  }
+
+  const protocol = parsed.protocol.toLowerCase();
+  if (protocol !== 'http:' && protocol !== 'https:') {
+    throw new CoreRpcError(
+      'INVALID_LOCAL_LLM_URL',
+      `localLlmBaseUrl must use http: or https: protocol (got ${protocol})`,
+    );
+  }
+
+  const bareHost = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!bareHost || isBlockedMetadataOrLinkLocalHost(bareHost)) {
+    throw new CoreRpcError(
+      'INVALID_LOCAL_LLM_URL',
+      `Blocked host in localLlmBaseUrl: ${parsed.hostname}`,
+    );
+  }
+
+  if (!lanEnabled && !isLoopbackHost(bareHost)) {
+    throw new CoreRpcError(
+      'INVALID_LOCAL_LLM_URL',
+      `Non-loopback localLlmBaseUrl "${parsed.hostname}" is rejected unless LAN engine is enabled`,
+    );
+  }
+
+  return parsed.toString().replace(/\/$/, '');
 }
 
 function tokenizeContentWords(text: string): Set<string> {
@@ -250,7 +332,11 @@ const StructuredStudyGradeSchema = z.object({
 export class CoreRpcRouter {
   readonly #deps: CoreRouterDeps;
   readonly #budgetGate: SpendBudgetGate;
-  readonly #providerRouter: ProviderRouter;
+  #providerRouter: ProviderRouter;
+  readonly #liveManagerOptions: {
+    budgetGate: SpendBudgetGate;
+    router: ProviderRouter;
+  };
   readonly #sttManager: SttManager;
   readonly #mcpServer: LocalMcpServer;
   readonly #liveManager: LiveDuplexManager;
@@ -273,26 +359,62 @@ export class CoreRpcRouter {
       new SpendBudgetGate({ monthlyCapUsd: settings.monthlyBudgetCapUsd });
     this.#providerRouter =
       deps.providerRouter ??
-      new ProviderRouter({
-        budgetGate: this.#budgetGate,
-        getApiKey: (providerId) => deps.secretsStore.getSecret(providerId),
-        offlineMode: settings.offlineMode,
-        vertexProjectId: settings.vertexProjectId,
-        vertexLocation: settings.vertexLocation,
-      });
+      this.#createProviderRouterFromSettings(settings);
     this.#sttManager = deps.sttManager ?? new SttManager({ dataDir: deps.dataDir });
     this.#mcpServer =
       deps.mcpServer ?? new LocalMcpServer({ writerQueue: deps.writerQueue, port: 0 });
-    this.#liveManager = new LiveDuplexManager({
+    this.#liveManagerOptions = {
       budgetGate: this.#budgetGate,
       router: this.#providerRouter,
-    });
+    };
+    this.#liveManager = new LiveDuplexManager(this.#liveManagerOptions);
     this.#paperBridge = new PaperBridgeService();
     this.#shellService = new NativeShellService({
       dataDir: deps.dataDir,
       getOptInEnabled: () => deps.settingsStore.read().codeShellOptIn,
     });
     this.#registryService = new CourseRegistryService();
+  }
+
+  #createProviderRouterFromSettings(settings: {
+    offlineMode: boolean;
+    vertexProjectId: string | null;
+    vertexLocation: string;
+    localLlmBaseUrl: string | null;
+    localLlmModel: string | null;
+  }): ProviderRouter {
+    return new ProviderRouter({
+      budgetGate: this.#budgetGate,
+      getApiKey: (providerId) => this.#deps.secretsStore.getSecret(providerId),
+      offlineMode: settings.offlineMode,
+      vertexProjectId: settings.vertexProjectId,
+      vertexLocation: settings.vertexLocation,
+      localLlmConfig: settings.localLlmBaseUrl
+        ? {
+            baseUrl: settings.localLlmBaseUrl,
+            modelId: settings.localLlmModel ?? 'local-model',
+          }
+        : null,
+    });
+  }
+
+  getProviderRouter(): ProviderRouter {
+    return this.#providerRouter;
+  }
+
+  async close(): Promise<void> {
+    try {
+      await this.#paperBridge.stop();
+    } catch {
+      // ignore close errors
+    }
+    if (this.#mcpServer.isRunning) {
+      try {
+        await this.#mcpServer.stop();
+      } catch {
+        // ignore close errors
+      }
+    }
   }
 
   async handleRawMessage(rawMessage: unknown): Promise<RpcResponseEnvelope> {
@@ -443,6 +565,7 @@ export class CoreRpcRouter {
 
       case 'engine.shutdown': {
         const { reason } = params as { reason?: string };
+        await this.close();
         this.#deps.onShutdownRequested(reason);
         return { shuttingDown: true as const };
       }
@@ -1125,7 +1248,8 @@ export class CoreRpcRouter {
 
       case 'overlays.delete': {
         const { overlayId } = params as { overlayId: string };
-        return deleteLessonVisualOverlay(this.#deps.writerQueue, overlayId);
+        const res = await deleteLessonVisualOverlay(this.#deps.writerQueue, overlayId);
+        return { deleted: res.deleted };
       }
 
       case 'courseFiles.list': {
@@ -2264,6 +2388,7 @@ export class CoreRpcRouter {
       sttEngine: settings.sttEngine,
       mcpEnabled: settings.mcpEnabled,
       mcpPort: this.#mcpServer.isRunning ? this.#mcpServer.port : null,
+      mcpAuthToken: this.#mcpServer.isRunning ? this.#mcpServer.getAuthToken() : null,
       filmStylePreset: settings.filmStylePreset,
       codeShellOptIn: settings.codeShellOptIn,
       vertexProjectId: settings.vertexProjectId,
@@ -2288,6 +2413,25 @@ export class CoreRpcRouter {
       }
     }
 
+    const effectiveLan = patch.lanEngine ?? current.lanEngine;
+    const effectiveLanEnabled =
+      Boolean(effectiveLan.enabled) && effectiveLan.mode !== 'disabled';
+
+    let validatedLocalLlmBaseUrl: string | null | undefined = patch.localLlmBaseUrl;
+    if (patch.localLlmBaseUrl !== undefined && patch.localLlmBaseUrl !== null) {
+      const trimmedUrl = patch.localLlmBaseUrl.trim();
+      validatedLocalLlmBaseUrl =
+        trimmedUrl.length > 0
+          ? validateLocalLlmBaseUrl(trimmedUrl, effectiveLanEnabled)
+          : null;
+    } else if (
+      patch.localLlmBaseUrl === undefined &&
+      patch.lanEngine !== undefined &&
+      current.localLlmBaseUrl
+    ) {
+      validateLocalLlmBaseUrl(current.localLlmBaseUrl, effectiveLanEnabled);
+    }
+
     if (patch.slotOverride) {
       const { slot, providerId, modelId, customSystemPrompt } = patch.slotOverride;
       const existingSlot = nextOverrides[slot] ?? {};
@@ -2306,7 +2450,7 @@ export class CoreRpcRouter {
       offlineMode: patch.offlineMode,
       monthlyBudgetCapUsd: patch.monthlyBudgetCapUsd,
       cloudBackupDir: patch.cloudBackupDir,
-      localLlmBaseUrl: patch.localLlmBaseUrl,
+      localLlmBaseUrl: validatedLocalLlmBaseUrl,
       localLlmModel: patch.localLlmModel,
       sttEngine: patch.sttEngine,
       mcpEnabled: patch.mcpEnabled,
@@ -2318,7 +2462,18 @@ export class CoreRpcRouter {
       slotOverrides: nextOverrides,
     });
 
-    this.#providerRouter.setOfflineMode(updated.offlineMode);
+    const providerConfigChanged =
+      patch.localLlmBaseUrl !== undefined ||
+      patch.localLlmModel !== undefined ||
+      patch.vertexProjectId !== undefined ||
+      patch.vertexLocation !== undefined;
+
+    if (providerConfigChanged) {
+      this.#providerRouter = this.#createProviderRouterFromSettings(updated);
+      this.#liveManagerOptions.router = this.#providerRouter;
+    } else {
+      this.#providerRouter.setOfflineMode(updated.offlineMode);
+    }
     this.#budgetGate.setMonthlyCapUsd(updated.monthlyBudgetCapUsd);
 
     if (patch.mcpEnabled === true && !this.#mcpServer.isRunning) {

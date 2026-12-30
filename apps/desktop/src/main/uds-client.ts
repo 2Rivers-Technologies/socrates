@@ -29,27 +29,33 @@ interface PendingRequest {
 
 export interface UdsClientOptions {
   socketPath: string;
+  ipcAuthToken?: string;
   defaultTimeoutMs?: number;
 }
 
 export class UdsClient {
   private readonly socketPath: string;
+  private readonly ipcAuthToken?: string;
   private readonly defaultTimeoutMs: number;
   private socket: net.Socket | null = null;
   private buffer = Buffer.alloc(0);
   private pending = new Map<string, PendingRequest>();
   private closed = false;
+  private authenticated = false;
 
   constructor(options: UdsClientOptions) {
     this.socketPath = options.socketPath;
+    this.ipcAuthToken = options.ipcAuthToken;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000;
   }
 
   async connect(): Promise<void> {
-    if (this.socket && !this.closed) {
+    if (this.socket && !this.closed && this.authenticated) {
       return;
     }
     this.closed = false;
+    this.authenticated = !this.ipcAuthToken;
+    this.buffer = Buffer.alloc(0);
 
     await new Promise<void>((resolve, reject) => {
       const socket = net.createConnection(this.socketPath);
@@ -74,6 +80,7 @@ export class UdsClient {
 
       const onClose = (): void => {
         this.closed = true;
+        this.authenticated = false;
         this.rejectAllPending(new Error('Core Engine socket closed.'));
       };
 
@@ -85,6 +92,62 @@ export class UdsClient {
       socket.on('error', onError);
       socket.on('close', onClose);
       socket.on('data', onData);
+    });
+
+    if (this.ipcAuthToken) {
+      try {
+        await this.authenticate(this.ipcAuthToken);
+        this.authenticated = true;
+      } catch (err) {
+        this.close();
+        throw err;
+      }
+    }
+  }
+
+  private authenticate(token: string): Promise<void> {
+    const socket = this.socket;
+    if (!socket || this.closed || socket.destroyed) {
+      return Promise.reject(new Error('Core Engine UDS client is not connected.'));
+    }
+
+    const id = `auth-${crypto.randomUUID()}`;
+    const payload = JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method: 'daemon.auth',
+      params: { token },
+    });
+
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new CoreRpcError('AUTH_TIMEOUT', 'Core IPC authentication timed out.'));
+      }, this.defaultTimeoutMs);
+
+      this.pending.set(id, {
+        resolve: (value) => {
+          if (
+            value !== null &&
+            typeof value === 'object' &&
+            (value as { authenticated?: unknown }).authenticated === true
+          ) {
+            resolve();
+          } else {
+            reject(new CoreRpcError('AUTH_FAILED', 'Invalid IPC authentication response.'));
+          }
+        },
+        reject,
+        timer,
+      });
+
+      socket.write(`${payload}\n`, 'utf8', (err) => {
+        if (err) {
+          clearTimeout(timer);
+          this.pending.delete(id);
+          reject(err);
+        }
+      });
     });
   }
 
@@ -122,25 +185,52 @@ export class UdsClient {
     }
 
     const parsed = RpcResponseEnvelopeSchema.safeParse(raw);
-    if (!parsed.success) {
+    if (parsed.success) {
+      const envelope = parsed.data;
+      const req = this.pending.get(envelope.id);
+      if (!req) {
+        return;
+      }
+
+      clearTimeout(req.timer);
+      this.pending.delete(envelope.id);
+
+      if (envelope.ok) {
+        req.resolve(envelope.result);
+      } else {
+        req.reject(
+          new CoreRpcError(envelope.error.code, envelope.error.message, envelope.error.details),
+        );
+      }
       return;
     }
 
-    const envelope = parsed.data;
-    const req = this.pending.get(envelope.id);
-    if (!req) {
-      return;
-    }
+    // Handle JSON-RPC 2.0 responses (e.g. daemon.auth error with numeric code -32001)
+    if (raw !== null && typeof raw === 'object') {
+      const obj = raw as Record<string, unknown>;
+      if (typeof obj.id === 'string') {
+        const req = this.pending.get(obj.id);
+        if (!req) {
+          return;
+        }
+        clearTimeout(req.timer);
+        this.pending.delete(obj.id);
 
-    clearTimeout(req.timer);
-    this.pending.delete(envelope.id);
-
-    if (envelope.ok) {
-      req.resolve(envelope.result);
-    } else {
-      req.reject(
-        new CoreRpcError(envelope.error.code, envelope.error.message, envelope.error.details),
-      );
+        if (obj.error !== null && typeof obj.error === 'object') {
+          const errObj = obj.error as { code?: unknown; message?: unknown; data?: unknown };
+          req.reject(
+            new CoreRpcError(
+              String(errObj.code ?? 'RPC_ERROR'),
+              typeof errObj.message === 'string' ? errObj.message : 'Core IPC error',
+              errObj.data,
+            ),
+          );
+          return;
+        }
+        if ('result' in obj) {
+          req.resolve(obj.result);
+        }
+      }
     }
   }
 
@@ -159,6 +249,9 @@ export class UdsClient {
   ): Promise<CoreRpcResult<M>> {
     if (!this.socket || this.closed || this.socket.destroyed) {
       throw new Error('Core Engine UDS client is not connected.');
+    }
+    if (this.ipcAuthToken && !this.authenticated) {
+      throw new CoreRpcError('UNAUTHENTICATED', 'Core Engine UDS client is not authenticated.');
     }
 
     const id = crypto.randomUUID();
@@ -195,6 +288,7 @@ export class UdsClient {
 
   close(): void {
     this.closed = true;
+    this.authenticated = false;
     this.rejectAllPending(new Error('Core Engine UDS client closed.'));
     if (this.socket && !this.socket.destroyed) {
       this.socket.end();

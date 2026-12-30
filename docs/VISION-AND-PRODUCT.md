@@ -77,7 +77,7 @@ All five read from and write back to ONE **Unified Two-Layer Lifelong Knowledge 
 - **Student-First Simplicity:** Zero Google Cloud Console required for non-technical students. Paste **1 OpenCode Go ($10/mo flat, ~30 top models)** or **OpenRouter** key — tested defaults pre-select automatically. *(Never proxy consumer Google AI Pro / Antigravity OAuth — ToS ban risk.)*
 - **Power-User Flexibility:** 7 swappable per-role slots (**Teacher**, **Fast Inline**, **Course Builder / Film Director**, **Image Gen**, **Video Clips**, **Live Voice**, **STT** defaulting to local `$0` `parakeet-tdt-0.6b-v3` with dropdown for multilingual `whisper.cpp` / cloud STT). Supports Anthropic, Google Developer-credited keys (using Google AI Pro's included `$10/mo` credit for ~300–580 Nano Banana 3 diagrams/mo at `$0` extra), OpenCode Go, OpenRouter, and any OpenAI-compatible local endpoint (Ollama, llama.cpp, vLLM, ComfyUI).
 - **Visual Clarity:** **🟢 Green / 🟠 Amber / 🔴 Red** subscription-burn lines beside every model + side legend + plain-English `?` tooltips + collapsed **`Advanced`** drawer with **editable system prompts** per role (with *Reset to Default*).
-- **Opt-In External Agent Bridge:** Disabled-by-default local **MCP server** so external assistants (like JARVIS) can read/write the learner's Knowledge Graph without coupling private tools into the MIT codebase.
+- **Opt-In External Agent Bridge:** Disabled-by-default local **MCP server** so external assistants can read/write the learner's Knowledge Graph without coupling private tools into the MITNC-1.0 codebase.
 
 ---
 

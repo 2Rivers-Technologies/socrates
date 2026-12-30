@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CoreRpcParams,
   CoreRpcResult,
   CourseCardSummary,
   QuestionFormat,
@@ -329,7 +330,7 @@ export const CourseAuthoringModal: React.FC<CourseAuthoringModalProps> = ({
     setErrorMsg(null);
     try {
       const res = await coreClient.call('authoring.publishDraft', {
-        draft: draft as Record<string, unknown>,
+        draft: draft as unknown as CoreRpcParams<'authoring.publishDraft'>['draft'],
       });
       setPublishResult(res);
       setStatusMsg(

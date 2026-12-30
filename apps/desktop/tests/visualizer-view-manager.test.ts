@@ -140,6 +140,8 @@ describe('VisualizerViewManager (Carbon #10)', () => {
         nodeIntegration: false,
         sandbox: true,
         webSecurity: true,
+        partition: 'viz-sandbox',
+        preload: expect.stringMatching(/viz-sandbox\.cjs$/),
       });
     }
 

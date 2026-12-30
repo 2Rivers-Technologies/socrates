@@ -416,7 +416,7 @@ describe('Wave 2 dashboard tabs, milestones, completed courses, patterns, files 
             observedReviewCount: 120,
             generatedAt: '2026-12-17T00:00:00.000Z',
           },
-          path: '/tmp/socrates-test/.socrates/private/learner-profile-summary.json',
+          path: '/tmp/socrates-test/private/learner-profile-summary.json',
         };
       }
       if (method === 'cognitive.getProfile') {

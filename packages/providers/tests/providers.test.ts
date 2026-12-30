@@ -647,8 +647,10 @@ describe('VertexAiAdapter (Express API Key + User ADC JSON)', () => {
     );
 
     expect(capturedUrl).toBe(
-      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=AQ.express-api-key-123',
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent',
     );
+    expect(capturedUrl).not.toContain('key=');
+    expect(capturedHeaders['x-goog-api-key']).toBe('AQ.express-api-key-123');
     expect(capturedHeaders.authorization).toBeUndefined();
     expect(capturedBody.tools).toEqual([{ google_search: {} }]);
     expect(capturedBody.systemInstruction).toEqual({

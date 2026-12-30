@@ -1,5 +1,6 @@
 appId: co.tworivers.socrates
 productName: Socrates
+executableName: socrates
 electronVersion: "45.8.1"
 copyright: "Copyright © 2026 TwoRivers Technologies (MIT + NO CLAUDE License / MITNC-1.0)"
 
@@ -60,6 +61,7 @@ mac:
         - x64
 
 linux:
+  executableName: socrates
   category: Education
   maintainer: "TwoRivers Technologies <oss@tworivers.co>"
   synopsis: "Open-source (MITNC-1.0), local-first, AI-first learning super-app"

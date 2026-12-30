@@ -305,7 +305,12 @@ describe('Desktop UI (M1 Full Workspace)', () => {
 
     const stripBtn = screen.getByRole('button', { name: /Strip Labels \(Self-Test\)/i });
     fireEvent.click(stripBtn);
-    expect(screen.getByRole('button', { name: /Restore Labels \(Self-Test\)/i })).toBeTruthy();
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: /Restore Labels \(Self-Test\)/i })).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
 
     // Create a Riddled Margin thread
     const quoteInputs = screen.getAllByLabelText('Anchor quote');

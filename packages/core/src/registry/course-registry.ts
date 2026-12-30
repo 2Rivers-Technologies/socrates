@@ -3,40 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RegistryCourseEntry, RegistryLintReport } from '@socrates/contracts';
+import { installCoursePackage } from '../courses/package-loader.js';
 import {
-  installCoursePackage,
   PrivacyBoundaryViolationError,
-} from '../courses/package-loader.js';
+  scanCourseDirectoryPrivacy,
+} from '../courses/privacy-guard.js';
 import type { SingleWriterQueue } from '../db/writer-queue.js';
 
 const STARTER_PACKS_DIR = fileURLToPath(
   new URL('../../starter-packs', import.meta.url),
 );
-
-const API_KEY_PATTERNS: Array<{ label: string; regex: RegExp }> = [
-  { label: 'OpenAI/Anthropic-style sk- key', regex: /\bsk-[A-Za-z0-9_-]{16,}\b/ },
-  { label: 'Google/Gemini AIza key', regex: /\bAIza[0-9A-Za-z_-]{20,}\b/ },
-  { label: 'GitHub ghp_ token', regex: /\bghp_[0-9A-Za-z]{20,}\b/ },
-];
-
-const TEXT_EXTENSIONS = new Set([
-  '.json',
-  '.md',
-  '.txt',
-  '.yaml',
-  '.yml',
-  '.ts',
-  '.js',
-  '.mjs',
-  '.py',
-  '.c',
-  '.cpp',
-  '.h',
-  '.sql',
-  '.sh',
-  '.svg',
-  '.jsonl',
-]);
 
 export class RegistryError extends Error {
   readonly code: string;
@@ -58,6 +34,9 @@ function computeDirectorySha256(dirPath: string): string {
     const entries = fs.readdirSync(current, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
       const fullPath = path.join(current, entry.name);
       const rel = path.relative(dirPath, fullPath).replace(/\\/g, '/');
       if (entry.isDirectory()) {
@@ -74,30 +53,6 @@ function computeDirectorySha256(dirPath: string): string {
   return hash.digest('hex');
 }
 
-function isForbiddenEntryName(name: string, relPath: string): string | null {
-  const lower = name.toLowerCase();
-  const relLower = relPath.toLowerCase();
-  if (lower === 'private' || relLower.startsWith('private/')) {
-    return `Forbidden private directory/file: ${relPath}`;
-  }
-  if (lower === 'knowledge.db' || lower.endsWith('.sqlite') || lower.includes('.sqlite-') || lower.endsWith('.sqlite3')) {
-    return `Forbidden personal SQLite database: ${relPath}`;
-  }
-  if (lower.startsWith('secrets.vault')) {
-    return `Forbidden secrets vault file: ${relPath}`;
-  }
-  if (lower === '.env' || lower.startsWith('.env.')) {
-    return `Forbidden .env file: ${relPath}`;
-  }
-  if (lower === 'recordings' || relLower.startsWith('recordings/')) {
-    return `Forbidden personal recordings directory: ${relPath}`;
-  }
-  if (lower === 'copyrighted-sources' || relLower.startsWith('copyrighted-sources/')) {
-    return `Forbidden copyrighted-sources directory: ${relPath}`;
-  }
-  return null;
-}
-
 export class CourseRegistryService {
   readonly #starterPacksDir: string;
 
@@ -107,9 +62,8 @@ export class CourseRegistryService {
 
   lintCourseDirectory(courseDir: string): RegistryLintReport {
     const violations: string[] = [];
-    let checkedFiles = 0;
 
-    if (!fs.existsSync(courseDir) || !fs.statSync(courseDir).isDirectory()) {
+    if (!fs.existsSync(courseDir) || !fs.lstatSync(courseDir).isDirectory()) {
       return {
         passed: false,
         violations: [`Course directory does not exist: ${courseDir}`],
@@ -124,49 +78,13 @@ export class CourseRegistryService {
       violations.push('Missing required graph.json knowledge graph at package root');
     }
 
-    const walk = (current: string) => {
-      const entries = fs.readdirSync(current, { withFileTypes: true });
-      for (const entry of entries) {
-        const fullPath = path.join(current, entry.name);
-        const relPath = path.relative(courseDir, fullPath).replace(/\\/g, '/');
-
-        const forbidden = isForbiddenEntryName(entry.name, relPath);
-        if (forbidden) {
-          violations.push(forbidden);
-        }
-
-        if (entry.isDirectory()) {
-          walk(fullPath);
-          continue;
-        }
-
-        if (entry.isFile()) {
-          checkedFiles += 1;
-          const ext = path.extname(entry.name).toLowerCase();
-          const stat = fs.statSync(fullPath);
-          if (
-            (TEXT_EXTENSIONS.has(ext) || entry.name.startsWith('.env')) &&
-            stat.size <= 2 * 1024 * 1024
-          ) {
-            const content = fs.readFileSync(fullPath, 'utf8');
-            for (const pattern of API_KEY_PATTERNS) {
-              if (pattern.regex.test(content)) {
-                violations.push(
-                  `Potential secret (${pattern.label}) detected in ${relPath}`,
-                );
-              }
-            }
-          }
-        }
-      }
-    };
-
-    walk(courseDir);
+    const privacyScan = scanCourseDirectoryPrivacy(courseDir, { scanSecrets: true });
+    violations.push(...privacyScan.violations);
 
     return {
       passed: violations.length === 0,
       violations,
-      checkedFiles,
+      checkedFiles: privacyScan.checkedFiles,
     };
   }
 

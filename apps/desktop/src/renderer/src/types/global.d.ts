@@ -49,6 +49,26 @@ export interface SocratesDesktopApi {
   updateVisualizer3dBounds(id: string, bounds: Visualizer3dBounds): Promise<{ ok: boolean }>;
   unmountVisualizer3d(id: string): Promise<{ ok: boolean }>;
   getVisualizer3dStats(): Promise<Visualizer3dRecoveryStats>;
+  shellSetOptIn(params: { enabled: boolean }): Promise<Record<string, unknown>>;
+  shellExecCommand(params: {
+    courseId: string;
+    command: string;
+    cwd?: string;
+  }): Promise<Record<string, unknown>>;
+  pickDirectory(title?: string): Promise<{ cancelled: boolean; path?: string }>;
+  importCourseFolder(params: {
+    sourceDir?: string;
+    overwrite?: boolean;
+  }): Promise<Record<string, unknown>>;
+  exportCourseFolder(params: {
+    courseId: string;
+    targetDir?: string;
+  }): Promise<Record<string, unknown>>;
+  runBackupNow(params?: {
+    targetCloudDir?: string;
+    targetDir?: string;
+  }): Promise<Record<string, unknown>>;
+  lintCourseDir(params: { courseDir?: string }): Promise<Record<string, unknown>>;
 }
 
 declare global {

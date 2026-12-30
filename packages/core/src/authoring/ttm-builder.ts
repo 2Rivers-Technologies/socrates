@@ -24,6 +24,7 @@ export interface TtmAuthoringSourceInput {
   title: string;
   rawText: string;
   kind?: TtmSourceKind;
+  openLicensed?: boolean;
 }
 
 export interface TtmLearnerProfileSummary {
@@ -49,6 +50,7 @@ export interface TtmSource {
   kind: TtmSourceKind;
   sha256: string;
   rawText: string;
+  openLicensed?: boolean;
 }
 
 export interface TtmWorkedExample {
@@ -1452,6 +1454,7 @@ function normalizeSources(
       kind: src.kind ?? 'user_note',
       sha256: sha256Hex(normalizeForGrounding(rawText)),
       rawText,
+      ...(src.openLicensed === true ? { openLicensed: true } : {}),
     });
   });
   return sources;
@@ -1884,155 +1887,311 @@ export interface PublishTtmCourseResult {
   manifestPath: string;
 }
 
+const TTM_COURSE_SLUG_REGEX = /^[a-z0-9][a-z0-9-_]{0,80}$/;
+
+function assertContainedRelativePath(
+  resolvedRoot: string,
+  relativePath: string,
+): string {
+  if (typeof relativePath !== 'string' || relativePath.trim().length === 0) {
+    throw new Error(`Path traversal rejected: ${String(relativePath)}`);
+  }
+  if (
+    relativePath.includes('\0') ||
+    /^[A-Za-z]:/.test(relativePath) ||
+    /^[/\\]/.test(relativePath)
+  ) {
+    throw new Error(`Path traversal rejected: ${relativePath}`);
+  }
+  const segments = relativePath.split(/[/\\]/);
+  if (segments.some((seg) => seg === '..')) {
+    throw new Error(`Path traversal rejected: ${relativePath}`);
+  }
+  const normalizedRoot = path.resolve(resolvedRoot);
+  const fullPath = path.resolve(normalizedRoot, relativePath);
+  if (fullPath !== normalizedRoot && !fullPath.startsWith(normalizedRoot + path.sep)) {
+    throw new Error(`Path traversal rejected: ${relativePath}`);
+  }
+  return fullPath;
+}
+
+function validateTtmDraftForPublish(draft: TtmCourseDraft): void {
+  if (!draft || typeof draft !== 'object') {
+    throw new Error('Invalid TTM draft: draft object is required');
+  }
+  if (
+    typeof draft.courseSlug !== 'string' ||
+    !TTM_COURSE_SLUG_REGEX.test(draft.courseSlug)
+  ) {
+    throw new Error(
+      `Invalid TTM draft: courseSlug "${String(draft.courseSlug)}" must match /^[a-z0-9][a-z0-9-_]{0,80}$/`,
+    );
+  }
+  if (typeof draft.courseTitle !== 'string' || draft.courseTitle.trim().length === 0) {
+    throw new Error('Invalid TTM draft: courseTitle is required');
+  }
+  if (typeof draft.domain !== 'string' || draft.domain.trim().length === 0) {
+    throw new Error('Invalid TTM draft: domain is required');
+  }
+  if (typeof draft.draftId !== 'string' || draft.draftId.trim().length === 0) {
+    throw new Error('Invalid TTM draft: draftId is required');
+  }
+  if (!Array.isArray(draft.sources)) {
+    throw new Error('Invalid TTM draft: sources must be an array');
+  }
+  if (!Array.isArray(draft.concepts)) {
+    throw new Error('Invalid TTM draft: concepts must be an array');
+  }
+  if (!Array.isArray(draft.edges)) {
+    throw new Error('Invalid TTM draft: edges must be an array');
+  }
+  if (!Array.isArray(draft.questions)) {
+    throw new Error('Invalid TTM draft: questions must be an array');
+  }
+  if (!Array.isArray(draft.lessons)) {
+    throw new Error('Invalid TTM draft: lessons must be an array');
+  }
+  for (const source of draft.sources) {
+    if (
+      !source ||
+      typeof source !== 'object' ||
+      typeof source.id !== 'string' ||
+      source.id.trim().length === 0 ||
+      typeof source.title !== 'string'
+    ) {
+      throw new Error('Invalid TTM draft: malformed source entry');
+    }
+  }
+  for (const lesson of draft.lessons) {
+    if (
+      !lesson ||
+      typeof lesson !== 'object' ||
+      typeof lesson.lessonUuid !== 'string' ||
+      lesson.lessonUuid.trim().length === 0 ||
+      typeof lesson.title !== 'string' ||
+      !Array.isArray(lesson.conceptIds)
+    ) {
+      throw new Error('Invalid TTM draft: malformed lesson entry');
+    }
+  }
+}
+
 export function publishTtmCourseDraftToDirectory(
   draft: TtmCourseDraft,
   targetCourseDir: string,
 ): PublishTtmCourseResult {
-  const root = path.resolve(targetCourseDir);
-  fs.mkdirSync(root, { recursive: true });
-  const sourcesDir = path.join(root, 'sources');
-  const lessonsDir = path.join(root, 'lessons');
-  const questionsDir = path.join(root, 'questions');
-  fs.mkdirSync(sourcesDir, { recursive: true });
-  fs.mkdirSync(lessonsDir, { recursive: true });
-  fs.mkdirSync(questionsDir, { recursive: true });
+  validateTtmDraftForPublish(draft);
 
-  // 1. Sources: raw text files + index.json
-  const sourceEntries: Array<{
-    id: string;
-    kind: TtmSourceKind;
-    title: string;
-    uriOrPath: string;
-  }> = [];
+  const resolvedRoot = path.resolve(targetCourseDir);
+  const parentDir = path.dirname(resolvedRoot);
+  fs.mkdirSync(parentDir, { recursive: true });
 
-  draft.sources.forEach((source, index) => {
-    const fileName = safeSourceFileName(source.id, index);
-    const relativePath = `sources/${fileName}`;
-    fs.writeFileSync(path.join(sourcesDir, fileName), source.rawText, 'utf8');
-    sourceEntries.push({
-      id: source.id,
-      kind: source.kind,
-      title: source.title,
-      uriOrPath: relativePath,
+  const stagingDir = path.join(parentDir, `.staging-${randomUUID()}`);
+
+  try {
+    fs.mkdirSync(stagingDir, { recursive: true });
+    const sourcesDir = assertContainedRelativePath(stagingDir, 'sources');
+    const lessonsDir = assertContainedRelativePath(stagingDir, 'lessons');
+    const questionsDir = assertContainedRelativePath(stagingDir, 'questions');
+    fs.mkdirSync(sourcesDir, { recursive: true });
+    fs.mkdirSync(lessonsDir, { recursive: true });
+    fs.mkdirSync(questionsDir, { recursive: true });
+
+    // 1. Sources: omit rawText for private/copyrighted pdf & user_note unless openLicensed === true
+    const sourceEntries: Array<{
+      id: string;
+      kind: TtmSourceKind;
+      title: string;
+      uriOrPath?: string;
+      sha256?: string;
+      openLicensed?: boolean;
+      rawTextOmitted?: boolean;
+    }> = [];
+
+    draft.sources.forEach((source, index) => {
+      const isPrivateSource =
+        (source.kind === 'pdf' || source.kind === 'user_note') &&
+        source.openLicensed !== true;
+
+      if (isPrivateSource) {
+        // Privacy boundary (HIGH-04): store only citation metadata in shareable courses/<slug>/sources/
+        sourceEntries.push({
+          id: source.id,
+          kind: source.kind,
+          title: source.title,
+          sha256: source.sha256,
+          openLicensed: false,
+          rawTextOmitted: true,
+        });
+        return;
+      }
+
+      const fileName = safeSourceFileName(source.id, index);
+      const relativePath = `sources/${fileName}`;
+      assertContainedRelativePath(resolvedRoot, relativePath);
+      const stagedSourcePath = assertContainedRelativePath(stagingDir, relativePath);
+      fs.mkdirSync(path.dirname(stagedSourcePath), { recursive: true });
+      fs.writeFileSync(stagedSourcePath, source.rawText ?? '', 'utf8');
+      sourceEntries.push({
+        id: source.id,
+        kind: source.kind,
+        title: source.title,
+        uriOrPath: relativePath,
+        ...(source.openLicensed === true ? { openLicensed: true } : {}),
+      });
     });
-  });
 
-  fs.writeFileSync(
-    path.join(sourcesDir, 'index.json'),
-    JSON.stringify({ sources: sourceEntries }, null, 2),
-    'utf8',
-  );
+    const stagedSourcesIndexPath = assertContainedRelativePath(
+      stagingDir,
+      'sources/index.json',
+    );
+    fs.writeFileSync(
+      stagedSourcesIndexPath,
+      JSON.stringify({ sources: sourceEntries }, null, 2),
+      'utf8',
+    );
 
-  // 2. graph.json — only attach verified spans (grounding gate never bypassed)
-  const graph = {
-    concepts: draft.concepts.map((concept) => ({
-      id: concept.id,
-      slug: concept.slug,
-      canonicalKey: `ttm.${draft.courseSlug}.${concept.slug}`,
-      title: concept.title,
-      domain: draft.domain,
-      targetLevel: concept.targetLevel,
-      propositions: concept.propositions.map((prop) => ({
-        id: prop.id,
-        kind: prop.kind,
-        statement: prop.statement,
-        correction: prop.correction,
-        sources: prop.verified
-          ? [
-              {
-                sourceId: prop.sourceId,
-                locator: prop.locator,
-                excerpt: prop.excerpt,
-              },
-            ]
-          : [],
+    // 2. graph.json — only attach verified spans (grounding gate never bypassed)
+    const graph = {
+      concepts: draft.concepts.map((concept) => ({
+        id: concept.id,
+        slug: concept.slug,
+        canonicalKey: `ttm.${draft.courseSlug}.${concept.slug}`,
+        title: concept.title,
+        domain: draft.domain,
+        targetLevel: concept.targetLevel,
+        propositions: concept.propositions.map((prop) => ({
+          id: prop.id,
+          kind: prop.kind,
+          statement: prop.statement,
+          correction: prop.correction,
+          sources: prop.verified
+            ? [
+                {
+                  sourceId: prop.sourceId,
+                  locator: prop.locator,
+                  excerpt: prop.excerpt,
+                },
+              ]
+            : [],
+        })),
       })),
-    })),
-    edges: draft.edges.map((edge) => ({
-      fromConceptId: edge.fromConceptId,
-      toConceptId: edge.toConceptId,
-      relation: edge.relation,
-      weight: edge.weight,
-    })),
-  };
-  fs.writeFileSync(
-    path.join(root, 'graph.json'),
-    JSON.stringify(graph, null, 2),
-    'utf8',
-  );
+      edges: draft.edges.map((edge) => ({
+        fromConceptId: edge.fromConceptId,
+        toConceptId: edge.toConceptId,
+        relation: edge.relation,
+        weight: edge.weight,
+      })),
+    };
+    const stagedGraphPath = assertContainedRelativePath(stagingDir, 'graph.json');
+    fs.writeFileSync(stagedGraphPath, JSON.stringify(graph, null, 2), 'utf8');
 
-  // 3. Lessons
-  const lessons =
-    draft.lessons.length > 0
-      ? draft.lessons
-      : buildLessons(draft.concepts, undefined);
+    // 3. Lessons
+    const lessons =
+      draft.lessons.length > 0
+        ? draft.lessons
+        : buildLessons(draft.concepts, undefined);
 
-  const manifestLessons = lessons.map((lesson, idx) => {
-    const order = Number.isFinite(lesson.order) ? lesson.order : idx;
-    const relativePath =
-      lesson.relativePath && lesson.relativePath.trim()
-        ? lesson.relativePath.replace(/\\/g, '/')
-        : `lessons/${String(order + 1).padStart(2, '0')}-${slugify(lesson.title)}.md`;
-    const fullPath = path.join(root, relativePath);
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    const markdown =
-      lesson.markdown && lesson.markdown.trim().length > 0
-        ? lesson.markdown
-        : renderLessonMarkdown(
-            { lessonUuid: lesson.lessonUuid, order, title: lesson.title },
-            lesson.conceptIds,
-            new Map(draft.concepts.map((c) => [c.id, c])),
-          );
-    fs.writeFileSync(fullPath, markdown, 'utf8');
+    const manifestLessons = lessons.map((lesson, idx) => {
+      const order = Number.isFinite(lesson.order) ? lesson.order : idx;
+      const rawRelativePath =
+        lesson.relativePath && lesson.relativePath.trim()
+          ? lesson.relativePath
+          : `lessons/${String(order + 1).padStart(2, '0')}-${slugify(lesson.title)}.md`;
+      // Validate raw path BEFORE any separator normalization so leading '\' or Windows drives are rejected
+      assertContainedRelativePath(resolvedRoot, rawRelativePath);
+      const relativePath = rawRelativePath.replace(/\\/g, '/');
+      const fullPath = assertContainedRelativePath(stagingDir, relativePath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      const markdown =
+        lesson.markdown && lesson.markdown.trim().length > 0
+          ? lesson.markdown
+          : renderLessonMarkdown(
+              { lessonUuid: lesson.lessonUuid, order, title: lesson.title },
+              lesson.conceptIds,
+              new Map(draft.concepts.map((c) => [c.id, c])),
+            );
+      fs.writeFileSync(fullPath, markdown, 'utf8');
+      return {
+        lessonUuid: lesson.lessonUuid,
+        order,
+        title: lesson.title,
+        relativePath,
+        conceptIds: lesson.conceptIds,
+      };
+    });
+
+    // 4. course.json manifest
+    const manifest = {
+      schemaVersion: '1.0.0',
+      courseUuid: draft.draftId,
+      slug: draft.courseSlug,
+      title: draft.courseTitle,
+      domain: draft.domain,
+      contentVersion: '1.0.0',
+      licence: 'MIT',
+      authors: ['Socrates TTM Authoring Studio'],
+      lessons: manifestLessons,
+    };
+    const stagedManifestPath = assertContainedRelativePath(stagingDir, 'course.json');
+    fs.writeFileSync(stagedManifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+
+    // 5. questions/bank.jsonl
+    const questionLines = draft.questions.map((q) => {
+      const optionsForFile =
+        q.options && q.options.length > 0 ? q.options : null;
+      const record: Record<string, unknown> = {
+        id: q.id,
+        conceptId: q.conceptId,
+        kind: q.kind,
+        stem: q.stem,
+        options: optionsForFile,
+        correctAnswer: q.correctAnswer,
+        explanation: q.explanation,
+        sourceId: q.sourceId || undefined,
+        sourceLocator: q.sourceLocator || undefined,
+        sourceExcerpt: q.sourceExcerpt || undefined,
+        humanConfirmed: false,
+        tags: [draft.courseSlug, q.interactionType].filter(Boolean),
+      };
+      return JSON.stringify(record);
+    });
+    const stagedQuestionsPath = assertContainedRelativePath(
+      stagingDir,
+      'questions/bank.jsonl',
+    );
+    fs.writeFileSync(
+      stagedQuestionsPath,
+      questionLines.length > 0 ? `${questionLines.join('\n')}\n` : '',
+      'utf8',
+    );
+
+    // 6. Atomic commit from stagingDir -> resolvedRoot
+    const backupDir = path.join(parentDir, `.backup-${randomUUID()}`);
+    let movedExisting = false;
+    try {
+      if (fs.existsSync(resolvedRoot)) {
+        fs.renameSync(resolvedRoot, backupDir);
+        movedExisting = true;
+      }
+      fs.renameSync(stagingDir, resolvedRoot);
+    } catch (renameErr) {
+      if (movedExisting && !fs.existsSync(resolvedRoot) && fs.existsSync(backupDir)) {
+        fs.renameSync(backupDir, resolvedRoot);
+      }
+      throw renameErr;
+    }
+
+    if (movedExisting && fs.existsSync(backupDir)) {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    }
+
     return {
-      lessonUuid: lesson.lessonUuid,
-      order,
-      title: lesson.title,
-      relativePath,
-      conceptIds: lesson.conceptIds,
+      courseDir: resolvedRoot,
+      manifestPath: path.join(resolvedRoot, 'course.json'),
     };
-  });
-
-  // 4. course.json manifest
-  const manifest = {
-    schemaVersion: '1.0.0',
-    courseUuid: draft.draftId,
-    slug: draft.courseSlug,
-    title: draft.courseTitle,
-    domain: draft.domain,
-    contentVersion: '1.0.0',
-    licence: 'MIT',
-    authors: ['Socrates TTM Authoring Studio'],
-    lessons: manifestLessons,
-  };
-  const manifestPath = path.join(root, 'course.json');
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
-
-  // 5. questions/bank.jsonl
-  const questionLines = draft.questions.map((q) => {
-    const optionsForFile =
-      q.options && q.options.length > 0 ? q.options : null;
-    const record: Record<string, unknown> = {
-      id: q.id,
-      conceptId: q.conceptId,
-      kind: q.kind,
-      stem: q.stem,
-      options: optionsForFile,
-      correctAnswer: q.correctAnswer,
-      explanation: q.explanation,
-      sourceId: q.sourceId || undefined,
-      sourceLocator: q.sourceLocator || undefined,
-      sourceExcerpt: q.sourceExcerpt || undefined,
-      humanConfirmed: false,
-      tags: [draft.courseSlug, q.interactionType].filter(Boolean),
-    };
-    return JSON.stringify(record);
-  });
-  fs.writeFileSync(
-    path.join(questionsDir, 'bank.jsonl'),
-    questionLines.length > 0 ? `${questionLines.join('\n')}\n` : '',
-    'utf8',
-  );
-
-  return { courseDir: root, manifestPath };
+  } catch (err) {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    throw err;
+  }
 }

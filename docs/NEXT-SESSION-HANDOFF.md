@@ -7,7 +7,7 @@
 
 ## 1. Guiding Engineering Rule (Locked by Adri, 2026-12-30)
 
-> **Build deterministically (no AI) wherever it works equally well without AI**, so offline mode stays first-class. In-app LLMs are not as smart as a full external harness — save smart agentic control for **opt-in MCP / external harnesses** (like JARVIS) or explicit AI-assisted authoring tasks where AI clearly wins.
+> **Build deterministically (no AI) wherever it works equally well without AI**, so offline mode stays first-class. In-app LLMs are not as smart as a full external harness — save smart agentic control for **opt-in MCP / external harnesses** or explicit AI-assisted authoring tasks where AI clearly wins.
 
 > **Do not postpone approved features to "V2/V3" unnecessarily** — spawn parallel agents and build Wave 2 cleanly and properly from the start.
 
@@ -81,7 +81,7 @@ Delivered via 5 parallel disjoint workers (`~8,066` lines added, 0 conflicts, 16
 
 ## 4. Ready-to-Dispatch Wave 2 Parallel Swarm Blueprint
 
-Next session can launch **8 disjoint parallel `jarvis-delegate` workers** (`--labels dev --cwd /tmp/socrates-test/socrates --no-apply`) immediately:
+Next session can launch **8 disjoint parallel workers** immediately:
 
 | Worker | Scope | Disjoint File Ownership |
 |---|---|---|
@@ -99,6 +99,4 @@ Next session can launch **8 disjoint parallel `jarvis-delegate` workers** (`--la
 ---
 
 ## 5. Reference Links
-- **4-Page UDR vs. Socrates Audit PDF:** `<internal-workspace>/projects/systems-tools/learning-app/socrates-vs-udr-audit-2026-12-30.pdf` (also in Mac `Downloads/<audit-report.pdf>`)
-- **UDR Run:** `<research-runs>/runs/2026-12-17-human-learning-science-history-ai/` (`synthesis.md`, `graph.db` — 716 claims, 569 archived sources)
-- **Parked Film Director Issue:** `~/socrates/docs/BACKLOG-ISSUES.md`
+- **Parked Film Director Issue:** `docs/BACKLOG-ISSUES.md`

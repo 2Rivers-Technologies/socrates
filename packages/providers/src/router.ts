@@ -10,6 +10,8 @@ import {
   ProviderAuthError,
   ProviderNetworkError,
   QuotaExhaustedError,
+  redactSecrets,
+  VertexAiAdapter,
   type FetchImpl,
   type LlmAdapter,
   type LlmCitation,
@@ -180,7 +182,8 @@ export class ProviderRouter {
   private readonly budgetGate: SpendBudgetGate;
   private readonly getApiKey: ProviderRouterOptions['getApiKey'];
   private readonly adapters: Record<string, LlmAdapter>;
-  private readonly localLlmConfig: LocalLlmConfig | null;
+  private readonly locallyCreatedAdapterIds = new Set<string>();
+  private localLlmConfig: LocalLlmConfig | null;
   private offlineMode: boolean;
   private readonly defaultSecondaryModel: ProviderModelRef;
   private readonly fetchImpl?: FetchImpl;
@@ -207,6 +210,52 @@ export class ProviderRouter {
     this.offlineMode = offline;
   }
 
+  /**
+   * Update live endpoints/settings without restarting the daemon.
+   * Used by Core's settings.update RPC (MED-01 runtime sync hook).
+   */
+  updateRuntimeConfig(patch: {
+    localLlmBaseUrl?: string;
+    vertexProjectId?: string;
+    vertexLocation?: string;
+  }): void {
+    if (patch.localLlmBaseUrl !== undefined) {
+      const normalized = patch.localLlmBaseUrl.trim().replace(/\/+$/, '');
+      if (this.localLlmConfig) {
+        this.localLlmConfig = {
+          ...this.localLlmConfig,
+          baseUrl: normalized,
+        };
+      } else if (normalized) {
+        this.localLlmConfig = {
+          baseUrl: normalized,
+          modelId: '',
+        };
+      }
+      for (const providerId of this.locallyCreatedAdapterIds) {
+        delete this.adapters[providerId];
+      }
+      this.locallyCreatedAdapterIds.clear();
+    }
+
+    if (
+      patch.vertexProjectId !== undefined ||
+      patch.vertexLocation !== undefined
+    ) {
+      const vertexAdapter = this.adapters.vertex_ai;
+      if (vertexAdapter instanceof VertexAiAdapter) {
+        vertexAdapter.setConfig({
+          ...(patch.vertexProjectId !== undefined
+            ? { projectId: patch.vertexProjectId }
+            : {}),
+          ...(patch.vertexLocation !== undefined
+            ? { location: patch.vertexLocation }
+            : {}),
+        });
+      }
+    }
+  }
+
   private getAdapter(providerId: string, isLocal = false): LlmAdapter | null {
     if (this.adapters[providerId]) {
       return this.adapters[providerId];
@@ -218,6 +267,7 @@ export class ProviderRouter {
         providerId,
       );
       this.adapters[providerId] = localAdapter;
+      this.locallyCreatedAdapterIds.add(providerId);
       return localAdapter;
     }
     return null;
@@ -704,7 +754,7 @@ export class ProviderRouter {
           providerId: params.model.providerId,
           modelId: params.model.modelId,
           status: 'failed',
-          reason: err.message,
+          reason: redactSecrets(err.message),
         });
         return null;
       }
@@ -713,7 +763,7 @@ export class ProviderRouter {
         providerId: params.model.providerId,
         modelId: params.model.modelId,
         status: 'failed',
-        reason: err instanceof Error ? err.message : String(err),
+        reason: redactSecrets(err instanceof Error ? err.message : String(err)),
       });
       return null;
     }
@@ -819,7 +869,7 @@ export class ProviderRouter {
         providerId: params.model.providerId,
         modelId: params.model.modelId,
         status: 'failed',
-        reason,
+        reason: redactSecrets(reason),
       });
       return null;
     }

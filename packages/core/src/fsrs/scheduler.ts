@@ -1956,14 +1956,16 @@ export async function deleteLessonVisualOverlay(
   writerQueue: SingleWriterQueue,
   overlayId: string,
   now?: Date | string,
-): Promise<{ overlayId: string; deletedAt: string }> {
+): Promise<{ deleted: boolean; overlayId: string; deletedAt: string }> {
   const deletedAt = resolveNowDate(now).toISOString();
   return writerQueue.writeTransaction((db) => {
-    db.prepare(
-      `UPDATE lesson_visual_overlays
-       SET deleted_at = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-    ).run(deletedAt, overlayId);
-    return { overlayId, deletedAt };
+    const res = db
+      .prepare(
+        `UPDATE lesson_visual_overlays
+         SET deleted_at = ?
+         WHERE id = ? AND deleted_at IS NULL`,
+      )
+      .run(deletedAt, overlayId);
+    return { deleted: res.changes > 0, overlayId, deletedAt };
   });
 }

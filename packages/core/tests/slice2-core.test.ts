@@ -702,7 +702,10 @@ describe('Slice 2 — Carbon #1 & #2 Importers & Opt-In MCP Server', () => {
       const callMcp = async (method: string, params: Record<string, unknown> = {}) => {
         const resp = await fetch(started.url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${started.authToken}`,
+          },
           body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method, params }),
         });
         return (await resp.json()) as { result: unknown; error?: unknown };
@@ -750,11 +753,15 @@ describe('Slice 2 — Carbon #1 & #2 Importers & Opt-In MCP Server', () => {
         },
       })) as { result: { content: Array<{ text: string }> } };
       const parsedMastery = JSON.parse(masteryRes.result.content[0]!.text) as {
+        staged: boolean;
         applied: boolean;
-        newMasteryLevel: number;
+        status: string;
+        proposalId: string;
       };
-      expect(parsedMastery.applied).toBe(true);
-      expect(parsedMastery.newMasteryLevel).toBe(2);
+      expect(parsedMastery.staged).toBe(true);
+      expect(parsedMastery.applied).toBe(false);
+      expect(parsedMastery.status).toBe('awaiting_user_approval');
+      expect(parsedMastery.proposalId).toBeTruthy();
 
       await mcp.stop();
       expect(mcp.isRunning).toBe(false);

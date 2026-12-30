@@ -48,12 +48,219 @@ function stripLeadingYEquals(raw: string): string {
   return raw.replace(/^\s*y\s*=\s*/i, '');
 }
 
-function sanitizeSvgMarkup(source: string): string {
-  return source
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(\s(?:href|xlink:href|src)\s*=\s*)(["']?)\s*javascript:[^"'>\s]*/gi, '$1$2#')
-    .replace(/(\s(?:href|xlink:href|src)\s*=\s*)(["']?)\s*https?:[^"'>\s]*/gi, '$1$2#');
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const ALLOWED_SVG_TAGS = new Set<string>([
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'defs',
+  'linearGradient',
+  'radialGradient',
+  'stop',
+  'marker',
+  'title',
+  'desc',
+]);
+
+const ALLOWED_SVG_ATTRS = new Set<string>([
+  'viewBox',
+  'width',
+  'height',
+  'xmlns',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'd',
+  'points',
+  'fill',
+  'fill-opacity',
+  'fill-rule',
+  'stroke',
+  'stroke-width',
+  'stroke-opacity',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-dasharray',
+  'opacity',
+  'transform',
+  'text-anchor',
+  'dominant-baseline',
+  'font-size',
+  'font-weight',
+  'font-family',
+  'letter-spacing',
+  'id',
+  'class',
+  'offset',
+  'stop-color',
+  'stop-opacity',
+  'gradientUnits',
+  'markerWidth',
+  'markerHeight',
+  'refX',
+  'refY',
+  'orient',
+  'marker-end',
+  'marker-start',
+  'marker-mid',
+  'preserveAspectRatio',
+]);
+
+const SVG_ATTR_TO_REACT_PROP: Record<string, string> = {
+  class: 'className',
+  'fill-opacity': 'fillOpacity',
+  'fill-rule': 'fillRule',
+  'stroke-width': 'strokeWidth',
+  'stroke-opacity': 'strokeOpacity',
+  'stroke-linecap': 'strokeLinecap',
+  'stroke-linejoin': 'strokeLinejoin',
+  'stroke-dasharray': 'strokeDasharray',
+  'text-anchor': 'textAnchor',
+  'dominant-baseline': 'dominantBaseline',
+  'font-size': 'fontSize',
+  'font-weight': 'fontWeight',
+  'font-family': 'fontFamily',
+  'letter-spacing': 'letterSpacing',
+  'stop-color': 'stopColor',
+  'stop-opacity': 'stopOpacity',
+  'marker-end': 'markerEnd',
+  'marker-start': 'markerStart',
+  'marker-mid': 'markerMid',
+};
+
+const SAFE_LOCAL_URL_REF_RE = /^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i;
+
+function isSafeSvgAttribute(name: string, value: string): boolean {
+  if (!name || /^on/i.test(name)) return false;
+  if (/^(?:xlink:)?href$/i.test(name)) return false;
+  if (!ALLOWED_SVG_ATTRS.has(name)) return false;
+
+  const trimmed = value.trim();
+  if (name === 'xmlns') {
+    return trimmed === SVG_NS;
+  }
+
+  const compact = value.replace(/[\u0000-\u0020\u007F]+/g, '').toLowerCase();
+  if (
+    compact.includes('javascript:') ||
+    compact.includes('vbscript:') ||
+    compact.includes('file:') ||
+    compact.includes('data:')
+  ) {
+    return false;
+  }
+  if (/url\s*\(/i.test(value) || compact.includes('url(')) {
+    return SAFE_LOCAL_URL_REF_RE.test(trimmed);
+  }
+  return true;
+}
+
+function parseValidatedSvgRoot(markup: string): Element | null {
+  if (typeof markup !== 'string' || !markup.trim()) return null;
+  if (typeof DOMParser === 'undefined') return null;
+  const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+  if (
+    doc.getElementsByTagName('parsererror').length > 0 ||
+    doc.getElementsByTagNameNS('*', 'parsererror').length > 0
+  ) {
+    return null;
+  }
+  const root = doc.documentElement;
+  if (!root || root.localName !== 'svg') return null;
+  if (root.namespaceURI && root.namespaceURI !== SVG_NS) return null;
+  return root;
+}
+
+function cloneValidatedSvgNode(node: Node, targetDoc: Document): Node | null {
+  if (node.nodeType === 3) {
+    return targetDoc.createTextNode(node.textContent ?? '');
+  }
+  if (node.nodeType !== 1) return null;
+  const el = node as Element;
+  if (el.namespaceURI && el.namespaceURI !== SVG_NS) return null;
+  const tag = el.localName;
+  if (!ALLOWED_SVG_TAGS.has(tag)) return null;
+
+  const clone = targetDoc.createElementNS(SVG_NS, tag);
+  for (const attr of Array.from(el.attributes)) {
+    if (isSafeSvgAttribute(attr.name, attr.value)) {
+      clone.setAttribute(attr.name, attr.value);
+    }
+  }
+  for (const child of Array.from(el.childNodes)) {
+    const safeChild = cloneValidatedSvgNode(child, targetDoc);
+    if (safeChild) clone.appendChild(safeChild);
+  }
+  return clone;
+}
+
+function buildSafeSvgReactNode(node: Node, key: string): React.ReactNode {
+  if (node.nodeType === 3) {
+    return node.textContent ?? '';
+  }
+  if (node.nodeType !== 1) return null;
+  const el = node as Element;
+  if (el.namespaceURI && el.namespaceURI !== SVG_NS) return null;
+  const tag = el.localName;
+  if (!ALLOWED_SVG_TAGS.has(tag)) return null;
+
+  const props: Record<string, string> = { key };
+  for (const attr of Array.from(el.attributes)) {
+    if (!isSafeSvgAttribute(attr.name, attr.value)) continue;
+    const propName = SVG_ATTR_TO_REACT_PROP[attr.name] ?? attr.name;
+    props[propName] = attr.value;
+  }
+
+  const children: React.ReactNode[] = [];
+  const childNodes = Array.from(el.childNodes);
+  for (let i = 0; i < childNodes.length; i += 1) {
+    const rendered = buildSafeSvgReactNode(childNodes[i], `${key}-${i}`);
+    if (rendered !== null && rendered !== '') {
+      children.push(rendered);
+    }
+  }
+
+  return React.createElement(tag, props, ...children);
+}
+
+function renderSanitizedSvgElement(markup: string): React.ReactNode {
+  const root = parseValidatedSvgRoot(markup);
+  if (!root) return null;
+  return buildSafeSvgReactNode(root, 'safe-svg-root');
+}
+
+export function sanitizeSvgMarkup(source: string): string {
+  if (typeof source !== 'string' || !source.trim()) return '';
+  if (
+    typeof DOMParser === 'undefined' ||
+    typeof document === 'undefined' ||
+    typeof XMLSerializer === 'undefined'
+  ) {
+    // Non-DOM fallback: strip all tags safely instead of regex-patching markup.
+    return '';
+  }
+  const root = parseValidatedSvgRoot(source);
+  if (!root) return '';
+  const safeClone = cloneValidatedSvgNode(root, document);
+  if (!safeClone) return '';
+  return new XMLSerializer().serializeToString(safeClone);
 }
 
 function niceStep(span: number): number {
@@ -721,6 +928,12 @@ const CausalStatesView: React.FC<CausalStatesViewProps> = ({ schema }) => {
     [schema, sliderValue],
   );
 
+  const rawSvgMarkup = resolved?.state.svgMarkup ?? '';
+  const safeSvgElement = useMemo(
+    () => renderSanitizedSvgElement(rawSvgMarkup),
+    [rawSvgMarkup],
+  );
+
   if (!resolved) {
     return (
       <div className="p-5 text-xs text-[#6E6E73]">
@@ -767,9 +980,10 @@ const CausalStatesView: React.FC<CausalStatesViewProps> = ({ schema }) => {
       {/* Live SVG schematic */}
       <div
         data-testid="causal-svg"
-        className="rounded-2xl border border-black/[0.06] bg-[#FBFBFD] overflow-hidden p-2"
-        dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(state.svgMarkup) }}
-      />
+        className="rounded-2xl border border-black/[0.06] bg-[#FBFBFD] overflow-hidden p-2 [&>svg]:w-full [&>svg]:h-auto [&>svg]:block"
+      >
+        {safeSvgElement}
+      </div>
 
       {/* Large tactile slider with severity track */}
       <div className="rounded-2xl border border-black/[0.06] bg-white p-3.5 space-y-2">

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CoreRpcMethod, CoreRpcParams, CoreRpcResult } from '@socrates/contracts';
@@ -38,9 +39,12 @@ const SAFE_ENV_KEYS = [
 ] as const;
 
 export function resolveCoreEntryPath(isPackaged: boolean): string {
-  const override = process.env.SOCRATES_CORE_ENTRY;
-  if (override && override.trim().length > 0) {
-    return path.resolve(override);
+  // HIGH-01: Ignore dev/test env override in packaged builds
+  if (!isPackaged) {
+    const override = process.env.SOCRATES_CORE_ENTRY;
+    if (override && override.trim().length > 0) {
+      return path.resolve(override);
+    }
   }
 
   const candidates: string[] = [];
@@ -62,11 +66,13 @@ export function resolveCoreEntryPath(isPackaged: boolean): string {
     candidates.push(path.join(process.resourcesPath, 'packages', 'core', 'dist', 'daemon', 'main.js'));
   }
 
-  // Dev monorepo relative paths (from apps/desktop/out/main or apps/desktop/src/main)
-  candidates.push(path.resolve(__dirname, '../../../../packages/core/dist/daemon/main.js'));
-  candidates.push(path.resolve(__dirname, '../../../packages/core/dist/daemon/main.js'));
-  candidates.push(path.resolve(process.cwd(), 'packages/core/dist/daemon/main.js'));
-  candidates.push(path.resolve(process.cwd(), '../../packages/core/dist/daemon/main.js'));
+  if (!isPackaged) {
+    // Dev monorepo relative paths (from apps/desktop/out/main or apps/desktop/src/main)
+    candidates.push(path.resolve(__dirname, '../../../../packages/core/dist/daemon/main.js'));
+    candidates.push(path.resolve(__dirname, '../../../packages/core/dist/daemon/main.js'));
+    candidates.push(path.resolve(process.cwd(), 'packages/core/dist/daemon/main.js'));
+    candidates.push(path.resolve(process.cwd(), '../../packages/core/dist/daemon/main.js'));
+  }
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -79,7 +85,24 @@ export function resolveCoreEntryPath(isPackaged: boolean): string {
   );
 }
 
-export function buildCleanCoreEnv(useElectronAsNode: boolean): NodeJS.ProcessEnv {
+export function resolveCoreNodeExec(
+  isPackaged: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (isPackaged) {
+    return process.execPath;
+  }
+  const override = env.SOCRATES_CORE_NODE;
+  if (override && override.trim().length > 0) {
+    return override.trim();
+  }
+  return 'node';
+}
+
+export function buildCleanCoreEnv(
+  useElectronAsNode: boolean,
+  ipcAuthStdin = false,
+): NodeJS.ProcessEnv {
   const cleanEnv: NodeJS.ProcessEnv = {};
   for (const key of SAFE_ENV_KEYS) {
     const val = process.env[key];
@@ -89,6 +112,9 @@ export function buildCleanCoreEnv(useElectronAsNode: boolean): NodeJS.ProcessEnv
   }
   if (useElectronAsNode) {
     cleanEnv.ELECTRON_RUN_AS_NODE = '1';
+  }
+  if (ipcAuthStdin) {
+    cleanEnv.SOCRATES_IPC_AUTH_STDIN = '1';
   }
   return cleanEnv;
 }
@@ -102,17 +128,22 @@ export class CoreSupervisor {
   private child: ChildProcessWithoutNullStreams | null = null;
   private client: UdsClient | null = null;
   private activeSocketPath: string | null = null;
+  private activeIpcAuthToken: string | null = null;
   private stopping = false;
 
   constructor(options: CoreSupervisorOptions) {
     this.dataDir = options.dataDir;
-    this.requestedSocketPath = options.socketPath;
+    this.requestedSocketPath = options.isPackaged ? undefined : options.socketPath;
     this.isPackaged = options.isPackaged;
     this.startupTimeoutMs = options.startupTimeoutMs ?? 15_000;
   }
 
   getSocketPath(): string | null {
     return this.activeSocketPath;
+  }
+
+  getIpcAuthToken(): string | null {
+    return this.activeIpcAuthToken;
   }
 
   getPid(): number | null {
@@ -128,9 +159,9 @@ export class CoreSupervisor {
     fs.mkdirSync(this.dataDir, { recursive: true });
 
     const entryPath = resolveCoreEntryPath(this.isPackaged);
-    const nodeExec =
-      process.env.SOCRATES_CORE_NODE ?? (this.isPackaged ? process.execPath : 'node');
+    const nodeExec = resolveCoreNodeExec(this.isPackaged);
     const useElectronAsNode = nodeExec === process.execPath;
+    const ipcAuthToken = crypto.randomBytes(32).toString('hex');
 
     const args = [entryPath, '--data-dir', this.dataDir, '--exit-on-stdin-eof'];
     if (this.requestedSocketPath) {
@@ -139,10 +170,15 @@ export class CoreSupervisor {
 
     const child = spawn(nodeExec, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: buildCleanCoreEnv(useElectronAsNode),
+      env: buildCleanCoreEnv(useElectronAsNode, true),
       windowsHide: true,
     });
     this.child = child;
+    this.activeIpcAuthToken = ipcAuthToken;
+
+    // HIGH-06: Deliver 256-bit IPC auth token over stdin pipe only (never argv/env).
+    // Keep stdin open so --exit-on-stdin-eof (Carbon #10) still triggers clean exit if Main dies.
+    child.stdin.write(`${JSON.stringify({ ipcAuthToken })}\n`, 'utf8');
 
     const stderrChunks: string[] = [];
     child.stderr.on('data', (chunk: Buffer) => {
@@ -228,7 +264,7 @@ export class CoreSupervisor {
       child.once('exit', onExit);
     });
 
-    const client = new UdsClient({ socketPath: ready.socketPath });
+    const client = new UdsClient({ socketPath: ready.socketPath, ipcAuthToken });
     await client.connect();
     this.client = client;
     this.activeSocketPath = ready.socketPath;
@@ -267,6 +303,7 @@ export class CoreSupervisor {
     this.child = null;
     this.client = null;
     this.activeSocketPath = null;
+    this.activeIpcAuthToken = null;
 
     if (client) {
       try {

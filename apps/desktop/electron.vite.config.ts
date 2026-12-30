@@ -18,10 +18,13 @@ export default defineConfig({
     build: {
       externalizeDeps: true,
       rollupOptions: {
-        input: resolve(__dirname, 'src/preload/index.ts'),
+        input: {
+          index: resolve(__dirname, 'src/preload/index.ts'),
+          'viz-sandbox': resolve(__dirname, 'src/preload/viz-sandbox.ts'),
+        },
         output: {
           format: 'cjs',
-          entryFileNames: 'index.cjs',
+          entryFileNames: '[name].cjs',
         },
       },
     },
