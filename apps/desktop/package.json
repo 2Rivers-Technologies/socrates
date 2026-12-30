@@ -1,6 +1,7 @@
 {
   "name": "@socrates/desktop",
-  "version": "0.1.0",
+  "productName": "Socrates",
+  "version": "1.0.0",
   "license": "MIT",
   "private": true,
   "type": "module",

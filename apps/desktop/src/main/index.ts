@@ -3,9 +3,11 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  Menu,
   MessageChannelMain,
   safeStorage,
   WebContentsView,
+  type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron';
 import { z } from 'zod';
@@ -22,6 +24,34 @@ import {
 const isSmokeTest = process.env.SOCRATES_SMOKE_TEST === '1';
 const explicitDataDir = process.env.SOCRATES_DATA_DIR;
 const explicitSocketPath = process.env.SOCRATES_SOCKET_PATH;
+
+app.setName('Socrates');
+
+function installApplicationMenu(): void {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: 'Socrates',
+      submenu: [
+        { role: 'about', label: 'About Socrates' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide', label: 'Hide Socrates' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit', label: 'Quit Socrates' },
+      ],
+    },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
 // Carbon #10: Single-instance lock (skipped only for isolated smoke-test temp data dirs)
 let hasSingleInstanceLock = true;
@@ -478,6 +508,13 @@ app.on('before-quit', (event) => {
 if (hasSingleInstanceLock) {
   void app.whenReady().then(async () => {
     try {
+      app.setAboutPanelOptions({
+        applicationName: 'Socrates',
+        applicationVersion: app.getVersion(),
+        copyright: 'Copyright © TwoRivers Technologies (MIT)',
+      });
+      installApplicationMenu();
+
       const dataDir = resolveDataDir();
       vaultService = new VaultService({
         dataDir,
