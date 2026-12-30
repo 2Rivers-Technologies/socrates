@@ -618,9 +618,12 @@ describe('Wave 2A — M1.1 / M2 / M3 Core Subsystems & RPC Integration', () => {
       courseId: installed.result!.courseId,
     });
     expect(lessons.ok).toBe(true);
-    expect(lessons.result!.lessons).toHaveLength(5);
+    expect(lessons.result!.lessons).toHaveLength(6);
     expect(
       lessons.result!.lessons.some((l) => l.title.includes('4-Stroke Engine')),
+    ).toBe(true);
+    expect(
+      lessons.result!.lessons.some((l) => l.title.includes('Interactive Curve Editor')),
     ).toBe(true);
 
     const visualKinds = new Set<string>();
@@ -642,6 +645,7 @@ describe('Wave 2A — M1.1 / M2 / M3 Core Subsystems & RPC Integration', () => {
     expect(visualKinds.has('three-cad')).toBe(true);
     expect(visualKinds.has('step-diagram')).toBe(true);
     expect(visualKinds.has('code-lab')).toBe(true);
+    expect(visualKinds.has('interactive-schema')).toBe(true);
 
     const due = await rpcCall<{ totalDue: number }>(socketPath, 'fsrs.getDueQueue', {
       courseId: installed.result!.courseId,

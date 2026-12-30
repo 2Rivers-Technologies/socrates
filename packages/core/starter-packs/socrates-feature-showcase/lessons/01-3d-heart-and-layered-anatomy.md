@@ -1,14 +1,14 @@
 ---
 lesson_uuid: 33333333-3333-4333-8333-333333333401
-title: 1. 3D Heart Anatomy, Layered SVG & Presentation Defense
+title: 1. 3D Heart Anatomy, Synced ECG Telemetry & Point Quiz
 order: 1
 concept_ids: [concept-showcase-heart-3d]
 reading_minutes: 5
 ---
 
-# 1. 3D Heart Anatomy, Layered SVG & Presentation Defense
+# 1. 3D Heart Anatomy, Synced ECG Telemetry & Point Quiz
 
-Welcome to the **Socrates Feature Showcase**. This course is designed so you can click through every single M1, M2, and M3 feature in one place and immediately judge what feels great vs. what needs polish.
+Welcome to the **Socrates Feature Showcase**. This course lets you click through every M1, M2, M3, and **Wave 2** feature in one place — 100% offline-capable.
 
 ## Interactive Layered SVG (2D Nonce-CSP Sandbox)
 
@@ -16,7 +16,7 @@ Hover or click any stage below, drag the **Explode** slider, or click **Hide Lab
 
 ![Socrates Closed Learning Loop](visuals/socrates-loop-diagram.svg)
 
-## Native 3D Beating Heart (Cutaway Slicing & Label Stripping)
+## Native 3D Beating Heart + Left-Side Synced Telemetry + Point Quiz
 
 During ventricular systole, the mitral and tricuspid atrioventricular valves snap shut to generate the S1 heart sound while left ventricular pressure rises steeply until it exceeds aortic diastolic pressure and opens the aortic semilunar valve [^src:src-showcase-ref:§1 Cardiac Anatomy].
 
@@ -25,9 +25,9 @@ The left anterior descending (LAD) coronary artery courses down the anterior int
 ![Interactive 3D Heart Anatomy](visuals/heart-3d-showcase.3d.json)
 
 ### Things to Test Right Here
-- **Orbit & Zoom:** Drag inside the 3D Heart canvas to rotate; scroll to zoom.
-- **Cutaway Slicing:** Turn on **Cutaway Slice** and slide across X/Y/Z to expose the interior **Mitral Valve (S1)** and **Aortic Valve (S2)**.
-- **Beating Animation:** Toggle **Play/Pause** or scrub the phase slider through systole & diastole.
-- **Riddled Margins:** Highlight the sentence about the **LAD coronary artery** above and ask a question in the right margin rail (your prose is never mutated).
-- **Presentation / Feynman Defense:** Click **`Live / Defense`** in the lesson header → open the **Presentation Defense** tab → notice the 3D Heart labels automatically strip off so you explain from memory!
-- **AI Film Director:** Click **`Film Storyboard`** in the header → switch style to **Medical Atlas**, step through the beats, and test the **3-question anti-illusion gate**.
+- **Left-Side Synced Telemetry (Wave 2):** Click **`Telemetry`** in the 3D toolbar (left drawer; settings stay on the right) to see live **ECG Lead II + LV Pressure & Volume (Wiggers)** curves locked to the 3D cardiac beat phase — click or drag along any curve to scrub the beating heart!
+- **3D "Point to the Part" Quiz (Wave 2):** Click **`Point Quiz`** in the 3D toolbar — labels automatically strip off and you click anatomical structures directly on the 3D model for deterministic raycast grading.
+- **Cutaway Slicing & Orbit:** Turn on **Cutaway Slice** across X/Y/Z to expose the interior **Mitral Valve (S1)** and **Aortic Valve (S2)**.
+- **Non-Destructive Ask-AI Visual Overlay (Wave 2):** Look below the prose for a pre-seeded confirmed **VSD Interactive Slider Overlay** anchored to this lesson (lesson text is never mutated!), or type *"Draw a diagram of S1/S2 valves"* in the right margin rail to test the **mandatory Confirmation Card**.
+- **Create Visual Learning Materials:** Click **`Create Visual Learning Materials`** in the lesson header to browse Explainer Clips, Diagram Overlays, and Interactive Slider Schemas.
+- **Presentation / Feynman Defense:** Click **`Live / Defense`** in the lesson header → open **Presentation Defense** to explain from memory with labels stripped.

@@ -4,21 +4,22 @@
   "slug": "socrates-feature-showcase",
   "title": "Socrates Feature Showcase — All Modes Test Course",
   "domain": "All-Features Sandbox · Demo",
-  "contentVersion": "1.1.0",
+  "contentVersion": "1.2.0",
   "licence": "MIT",
   "authors": ["TwoRivers Technologies"],
+  "defaultQuestionFormat": "mixed",
   "lessons": [
     {
       "lessonUuid": "33333333-3333-4333-8333-333333333401",
       "order": 1,
-      "title": "1. 3D Heart Anatomy, Layered SVG & Presentation Defense",
+      "title": "1. 3D Heart Anatomy, Synced ECG Telemetry & Point Quiz",
       "relativePath": "lessons/01-3d-heart-and-layered-anatomy.md",
       "conceptIds": ["concept-showcase-heart-3d"]
     },
     {
       "lessonUuid": "33333333-3333-4333-8333-333333333402",
       "order": 2,
-      "title": "2. 3D CAD Drone Assembly & Interactive Step Diagrams",
+      "title": "2. 3D CAD Drone Assembly, Gust Telemetry & Step Flow",
       "relativePath": "lessons/02-3d-cad-drone-and-step-flow.md",
       "conceptIds": ["concept-showcase-cad-3d"]
     },
@@ -32,7 +33,7 @@
     {
       "lessonUuid": "33333333-3333-4333-8333-333333333404",
       "order": 4,
-      "title": "4. FSRS Review, Socratic Defense, Film Director & Registry",
+      "title": "4. Wave 2 Learning Science — FSRS, DKT, Patterns & Authoring",
       "relativePath": "lessons/04-socratic-fsrs-and-offline-lab.md",
       "conceptIds": ["concept-showcase-pedagogy"]
     },
@@ -42,6 +43,13 @@
       "title": "5. 3D Turbocharged 4-Stroke Engine — Live Kinematics & Cutaway",
       "relativePath": "lessons/05-3d-engine-kinematics.md",
       "conceptIds": ["concept-showcase-engine-3d"]
+    },
+    {
+      "lessonUuid": "33333333-3333-4333-8333-333333333406",
+      "order": 6,
+      "title": "6. Interactive Curve Editor, Causal Sliders & Editorial Layout",
+      "relativePath": "lessons/06-interactive-curves-sliders-and-editorial.md",
+      "conceptIds": ["concept-showcase-interactive-visuals"]
     }
   ]
 }

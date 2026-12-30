@@ -1,0 +1,43 @@
+{
+  "mode": "function_curve",
+  "title": "Chinchilla Scaling Law Loss Curve: L(x) = a · x^(-b) + c",
+  "subtitle": "Explore irreducible entropy (c) and power-law decay exponent (b) across compute scale x (1–10), snapshot ghost curves, or match the target scaling curve.",
+  "expression": "a * x^(-b) + c",
+  "xDomain": [1, 10],
+  "yDomain": [0, 6],
+  "parameters": [
+    {
+      "name": "a",
+      "label": "a — reducible loss amplitude",
+      "min": 0.5,
+      "max": 4.0,
+      "step": 0.1,
+      "defaultValue": 2.4
+    },
+    {
+      "name": "b",
+      "label": "b — scaling exponent",
+      "min": 0.1,
+      "max": 1.2,
+      "step": 0.05,
+      "defaultValue": 0.35
+    },
+    {
+      "name": "c",
+      "label": "c — irreducible entropy floor",
+      "min": 0.5,
+      "max": 3.0,
+      "step": 0.05,
+      "defaultValue": 1.69
+    }
+  ],
+  "allowFreehandDraw": true,
+  "allowControlPointDrag": false,
+  "showGhostPrior": true,
+  "targetExercise": {
+    "prompt": "Match a steep compute-optimal curve with a = 3.0, b = 0.50, and irreducible floor c = 1.69.",
+    "targetExpression": "a * x^(-b) + c",
+    "targetParams": { "a": 3.0, "b": 0.5, "c": 1.69 },
+    "toleranceRmse": 0.15
+  }
+}

@@ -166,9 +166,21 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
     let parsedSchema: InteractiveSchemaDefinition = INTERACTIVE_SCHEMA_PRESETS.parabola_shift;
     try {
       const decoded = atob(payloadBase64);
-      const raw = JSON.parse(decoded) as InteractiveSchemaDefinition;
+      const raw = JSON.parse(decoded) as Record<string, unknown>;
       if (raw && (raw.mode === 'function_curve' || raw.mode === 'causal_svg_states')) {
-        parsedSchema = raw;
+        parsedSchema = raw as unknown as InteractiveSchemaDefinition;
+      } else if (raw && raw.preset === 'congenital_heart_vsd') {
+        parsedSchema = {
+          ...INTERACTIVE_SCHEMA_PRESETS.congenital_heart_vsd,
+          ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
+          ...(typeof raw.subtitle === 'string' ? { subtitle: raw.subtitle } : {}),
+        };
+      } else if (raw && raw.preset === 'parabola_shift') {
+        parsedSchema = {
+          ...INTERACTIVE_SCHEMA_PRESETS.parabola_shift,
+          ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
+          ...(typeof raw.subtitle === 'string' ? { subtitle: raw.subtitle } : {}),
+        };
       }
     } catch {
       // Fall back to default interactive parabola schema if payload isn't valid base64 JSON

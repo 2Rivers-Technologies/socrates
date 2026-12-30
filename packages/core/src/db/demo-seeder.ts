@@ -10,6 +10,8 @@ import type {
 } from '@socrates/contracts';
 import { createEmptyCard } from 'ts-fsrs';
 import { installCoursePackage } from '../courses/package-loader.js';
+import { addCourseFile, listCourseFiles } from '../files/course-files.js';
+import { SYLLABUS_CSV_TEMPLATE } from '../importers/syllabus-importer.js';
 import type { SingleWriterQueue } from './writer-queue.js';
 
 const STARTER_PACKS_DIR = fileURLToPath(new URL('../../starter-packs', import.meta.url));
@@ -563,7 +565,231 @@ export async function seedStarterCoursesFromPacks(
     seededCount += 1;
   }
 
+  // Seed idempotent Wave 2 demo fixtures strictly in private/ & SQLite so every
+  // Wave 2 tab (Course Files, Visual Overlays, Weekly Milestones, Elaborated Retrieval,
+  // Learning Patterns, and Per-Vertical DKT) has live examples out of the box.
+  if (dataDir) {
+    await seedWave2DemoFixtures(writerQueue, dataDir);
+  }
+
   return seededCount;
+}
+
+async function seedWave2DemoFixtures(
+  writerQueue: SingleWriterQueue,
+  dataDir: string,
+): Promise<void> {
+  const courses = writerQueue.read(
+    (db) =>
+      db
+        .prepare('SELECT id, slug FROM courses')
+        .all() as Array<{ id: string; slug: string }>,
+  );
+  const showcase = courses.find((c) => c.slug === 'socrates-feature-showcase');
+  const mir = courses.find((c) => c.slug === 'mir-cardiology');
+
+  // 1. Private Course Files (New #5) — strictly under <dataDir>/private/course-files/<courseId>/
+  if (showcase) {
+    try {
+      const existing = listCourseFiles(dataDir, showcase.id);
+      if (existing.length === 0) {
+        addCourseFile(dataDir, {
+          courseId: showcase.id,
+          fileName: 'my-study-notes.md',
+          content: [
+            '# Personal Study Notes — Socrates Feature Showcase',
+            '',
+            '- **Left Telemetry**: Check ECG R-wave alignment with LV isovolumetric contraction (S1).',
+            '- **Drone Pitch Stability**: Forward CG relative to neutral point gives negative pitch stiffness derivative.',
+            '- **Next Step**: Click **Index into Course Sources** to ground propositions & TTM authoring on this private note.',
+          ].join('\n'),
+        });
+        addCourseFile(dataDir, {
+          courseId: showcase.id,
+          fileName: 'sample-syllabus.csv',
+          content: SYLLABUS_CSV_TEMPLATE,
+        });
+      }
+    } catch {
+      // Never block demo seeding on optional fixture files
+    }
+  }
+
+  if (mir) {
+    try {
+      const existing = listCourseFiles(dataDir, mir.id);
+      if (existing.length === 0) {
+        addCourseFile(dataDir, {
+          courseId: mir.id,
+          fileName: 'mir-high-yield-checklist.md',
+          content: [
+            '# MIR Cardiology High-Yield Exam Checklist',
+            '',
+            '- STEMI primary PCI window: <= 120 min from first medical contact.',
+            '- HFrEF four-pillar GDMT: ARNI/ACEi + Beta-blocker + MRA + SGLT2i.',
+            '- Anterior STEMI (V1-V4) maps to the Left Anterior Descending (LAD) coronary artery.',
+          ].join('\n'),
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  await writerQueue.writeTransaction((db) => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    // 2. Active Weekly Milestone Contract (#5)
+    const milestoneCount = (
+      db.prepare('SELECT COUNT(*) AS cnt FROM weekly_milestones').get() as { cnt: number }
+    ).cnt;
+    if (milestoneCount === 0) {
+      const utcDay = now.getUTCDay();
+      const diffToMonday = utcDay === 0 ? -6 : 1 - utcDay;
+      const monday = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diffToMonday),
+      );
+      const weekStartIso = monday.toISOString().slice(0, 10);
+      db.prepare(
+        `INSERT OR IGNORE INTO weekly_milestones
+           (id, course_id, week_start_iso, target_reviews, target_sessions, target_concepts, notes, created_at, updated_at)
+         VALUES (?, NULL, ?, 50, 5, 4, ?, ?, ?)`,
+      ).run(
+        randomUUID(),
+        weekStartIso,
+        'Wave 2 Demo Weekly Contract — build steady retrieval momentum without artificial sleep gates.',
+        nowIso,
+        nowIso,
+      );
+    }
+
+    // 3. Confirmed Non-Destructive Lesson Visual Overlay (New #8) on Showcase Lesson 1
+    if (showcase) {
+      const lesson1Id = '33333333-3333-4333-8333-333333333401';
+      const existingOverlay = db
+        .prepare(
+          `SELECT id FROM lesson_visual_overlays
+           WHERE course_id = ? AND lesson_id = ? AND deleted_at IS NULL
+           LIMIT 1`,
+        )
+        .get(showcase.id, lesson1Id);
+      if (!existingOverlay) {
+        db.prepare(
+          `INSERT INTO lesson_visual_overlays
+             (id, course_id, lesson_id, anchor_paragraph_hash, anchor_quote, visual_kind, title, payload_json, layout_align, user_confirmed, estimated_usd, created_at)
+           VALUES (?, ?, ?, ?, ?, 'interactive_schema', ?, ?, 'right_sticky', 1, 0.0, ?)`,
+        ).run(
+          randomUUID(),
+          showcase.id,
+          lesson1Id,
+          'demo-s1-valves-anchor',
+          'mitral and tricuspid atrioventricular valves snap shut to generate the S1 heart sound',
+          'VSD Shunt & Valve Cascade (Confirmed Ask-AI Overlay)',
+          JSON.stringify({ preset: 'congenital_heart_vsd' }),
+          nowIso,
+        );
+      }
+    }
+
+    // 4. Sample historical review logs + reps=2 card (#14 Elaborated Retrieval, New #9 Patterns, #17 DKT)
+    const existingLogs = (
+      db.prepare('SELECT COUNT(*) AS cnt FROM review_logs').get() as { cnt: number }
+    ).cnt;
+    if (existingLogs === 0) {
+      const targetCourseId = showcase?.id ?? mir?.id ?? courses[0]?.id;
+      if (targetCourseId) {
+        const cards = db
+          .prepare(
+            `SELECT id, concept_id, stability, difficulty
+             FROM fsrs_cards
+             WHERE course_id = ? AND suspended = 0
+             ORDER BY id ASC
+             LIMIT 4`,
+          )
+          .all(targetCourseId) as Array<{
+          id: string;
+          concept_id: string;
+          stability: number;
+          difficulty: number;
+        }>;
+
+        if (cards.length > 0) {
+          const demoSessionId = randomUUID();
+          const twoDaysAgo = new Date(now.getTime() - 2 * 86_400_000).toISOString();
+          db.prepare(
+            `INSERT INTO study_sessions (id, course_id, mode, pinned_provider, started_at, ended_at, summary_json, graph_synced)
+             VALUES (?, ?, 'review_strengthen', NULL, ?, ?, '{}', 1)`,
+          ).run(demoSessionId, targetCourseId, twoDaysAgo, twoDaysAgo);
+
+          const samples: Array<{
+            cardIdx: number;
+            hoursAgo: number;
+            rating: number;
+            wasCorrect: number;
+            confidence: number;
+            responseMs: number;
+            stabilityBefore: number;
+            scheduledDays: number;
+            mode: string;
+          }> = [
+            { cardIdx: 0, hoursAgo: 52, rating: 3, wasCorrect: 1, confidence: 0.70, responseMs: 6200, stabilityBefore: 1.0, scheduledDays: 3, mode: 'standard' },
+            { cardIdx: 0, hoursAgo: 26, rating: 3, wasCorrect: 1, confidence: 0.80, responseMs: 5100, stabilityBefore: 3.0, scheduledDays: 7, mode: 'elaborated_why_apply' },
+            { cardIdx: 1 % cards.length, hoursAgo: 44, rating: 1, wasCorrect: 0, confidence: 0.85, responseMs: 9400, stabilityBefore: 1.0, scheduledDays: 1, mode: 'standard' },
+            { cardIdx: 1 % cards.length, hoursAgo: 20, rating: 3, wasCorrect: 1, confidence: 0.75, responseMs: 5800, stabilityBefore: 1.2, scheduledDays: 4, mode: 'standard' },
+            { cardIdx: 2 % cards.length, hoursAgo: 32, rating: 4, wasCorrect: 1, confidence: 0.90, responseMs: 4100, stabilityBefore: 2.5, scheduledDays: 12, mode: 'point_identify_3d' },
+            { cardIdx: 3 % cards.length, hoursAgo: 18, rating: 3, wasCorrect: 1, confidence: 0.65, responseMs: 7300, stabilityBefore: 1.5, scheduledDays: 5, mode: 'curve_match' },
+          ];
+
+          const insertLog = db.prepare(
+            `INSERT INTO review_logs
+               (id, card_id, session_id, rating, source_event, stated_confidence, was_correct, response_ms,
+                thinking_field_text, state_before, stability_before, difficulty_before, scheduled_days_after,
+                reviewed_at, retrieval_mode, elapsed_since_last_days, unassisted)
+             VALUES (?, ?, ?, ?, 'fsrs_review', ?, ?, ?, NULL, 2, ?, 5.0, ?, ?, ?, 1.0, 1)`,
+          );
+
+          for (const s of samples) {
+            const c = cards[s.cardIdx]!;
+            const ts = new Date(now.getTime() - s.hoursAgo * 3_600_000).toISOString();
+            insertLog.run(
+              randomUUID(),
+              c.id,
+              demoSessionId,
+              s.rating,
+              s.confidence,
+              s.wasCorrect,
+              s.responseMs,
+              s.stabilityBefore,
+              s.scheduledDays,
+              ts,
+              s.mode,
+            );
+          }
+
+          // Mark first card as reps=2 (keeping it DUE NOW) so #14 Elaborated Retrieval
+          // ("Why / Apply") triggers right away on the first Review / Strengthen click!
+          const firstCard = cards[0]!;
+          db.prepare(
+            `UPDATE fsrs_cards
+             SET reps = 2, state = 2, stability = 5.5, difficulty = 4.8,
+                 last_review_at = ?, due_at = ?
+             WHERE id = ?`,
+          ).run(
+            new Date(now.getTime() - 26 * 3_600_000).toISOString(),
+            nowIso,
+            firstCard.id,
+          );
+          db.prepare(
+            `UPDATE concepts
+             SET mastery_level = 2, consolidated_sessions = 2, confidence_bias = 0.05,
+                 calibration_samples = 2, last_tested_at = ?, updated_at = ?
+             WHERE id = ?`,
+          ).run(nowIso, nowIso, firstCard.concept_id);
+        }
+      }
+    }
+  });
 }
 
 export function listCoursesWithStats(db: Database.Database): {

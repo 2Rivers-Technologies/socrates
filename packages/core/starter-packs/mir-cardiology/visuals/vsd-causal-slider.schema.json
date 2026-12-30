@@ -1,0 +1,5 @@
+{
+  "preset": "congenital_heart_vsd",
+  "title": "VSD Hemodynamic Severity — Interactive Causal Slider",
+  "subtitle": "Drag defect diameter (0–15 mm) to trace Qp:Qs shunting, pulmonary artery pressure rise, and Eisenmenger reversal."
+}

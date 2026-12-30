@@ -106,19 +106,19 @@
       "id": "concept-showcase-pedagogy",
       "canonicalKey": "showcase.socrates_learning_invariants",
       "slug": "socrates-learning-invariants",
-      "title": "Sleep-Gated Mastery, Grounding Gate & Privacy Split",
+      "title": "FSRS-6 Consolidation, Per-Vertical DKT, Grounding Gate & Privacy Split",
       "domain": "All-Features Sandbox · Demo",
       "targetLevel": 5,
       "propositions": [
         {
           "id": "prop-showcase-sleep-gate",
           "kind": "fact",
-          "statement": "Sleep-gated mastery blocks levels 4-5 until delayed post-sleep unprompted recall succeeds.",
+          "statement": "Socrates allows full topic mastery in one sitting without a 12-hour sleep gate, tracking durable retention via FSRS-6, elaborated retrieval after 2 reps, 3-session consolidation, KG implicit reinforcement, and per-vertical DKT.",
           "sources": [
             {
               "sourceId": "src-showcase-ref",
               "locator": "§4 Learning Science",
-              "excerpt": "Sleep-gated mastery caps same-session progression and requires delayed post-sleep unprompted recall before promoting a concept to levels four or five, preventing cramming from mimicking durable retention."
+              "excerpt": "Socrates removes artificial 12-hour sleep gates so learners can master a topic completely in one sitting, relying on FSRS-6 spaced repetition, elaborated why-and-apply retrieval after two reps, three-session consolidation, and per-vertical Deep Knowledge Tracing alongside knowledge-graph implicit prerequisite reinforcement."
             }
           ]
         },
@@ -157,6 +157,28 @@
           ]
         }
       ]
+    },
+    {
+      "id": "concept-showcase-interactive-visuals",
+      "canonicalKey": "showcase.interactive_curves_and_overlays",
+      "slug": "interactive-curves-and-overlays",
+      "title": "Interactive Curve Editors, Causal Sliders & Non-Destructive Visual Overlays",
+      "domain": "All-Features Sandbox · Demo",
+      "targetLevel": 4,
+      "propositions": [
+        {
+          "id": "prop-showcase-interactive-schema",
+          "kind": "fact",
+          "statement": "Interactive curve editors evaluate parametric functions with RMSE grading and ghost overlays, causal sliders trace physiological cascades, and confirmed visual overlays never mutate canonical lesson Markdown.",
+          "sources": [
+            {
+              "sourceId": "src-showcase-ref",
+              "locator": "§6 Interactive Curves & Editorial Visuals",
+              "excerpt": "Interactive function curve editors plot parametric equations such as y = ax^2 + kx + c with ghost prior-state overlays, draggable control points, and deterministic RMSE curve-matching grading, while causal layered-SVG sliders trace physiological progressions like ventricular septal defect shunting and confirmed visual overlays never mutate canonical lesson Markdown text."
+            }
+          ]
+        }
+      ]
     }
   ],
   "edges": [
@@ -171,6 +193,12 @@
       "toConceptId": "concept-showcase-heart-3d",
       "relation": "related",
       "weight": 0.5
+    },
+    {
+      "fromConceptId": "concept-showcase-interactive-visuals",
+      "toConceptId": "concept-showcase-heart-3d",
+      "relation": "requires",
+      "weight": 0.8
     }
   ]
 }

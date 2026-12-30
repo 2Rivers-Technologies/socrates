@@ -1,0 +1,5 @@
+{
+  "preset": "parabola_shift",
+  "title": "Interactive Function Curve Editor: y = ax² + kx + c",
+  "subtitle": "Drag parameter sliders (k: 1 -> 3), pull the 3 control points on the curve, snapshot a Ghost overlay, draw freehand, or match the target parabola."
+}

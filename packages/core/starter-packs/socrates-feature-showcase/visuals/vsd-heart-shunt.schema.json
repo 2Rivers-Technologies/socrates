@@ -1,0 +1,5 @@
+{
+  "preset": "congenital_heart_vsd",
+  "title": "Congenital Heart Malformation (VSD) — Interactive Causal Slider",
+  "subtitle": "Slide defect diameter from 0 mm to 15 mm to watch left-to-right shunting, pulmonary hypertension, and Eisenmenger reversal unfold."
+}

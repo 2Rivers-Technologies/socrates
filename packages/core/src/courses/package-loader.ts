@@ -70,6 +70,7 @@ export const CourseManifestSchema = z.object({
   contentVersion: z.string().min(1),
   licence: z.string().min(1),
   authors: z.array(z.string()).default([]),
+  defaultQuestionFormat: z.enum(['mcq_primary', 'mixed']).optional(),
   lessons: z.array(CourseManifestLessonSchema).min(1),
 });
 export type CourseManifest = z.infer<typeof CourseManifestSchema>;
@@ -488,10 +489,16 @@ export async function installCoursePackage(
       .prepare('SELECT id FROM courses WHERE id = ? OR slug = ?')
       .get(manifest.courseUuid, manifest.slug) as { id: string } | undefined;
 
+    const resolvedQuestionFormat =
+      manifest.defaultQuestionFormat ??
+      (manifest.slug.includes('mir') || manifest.domain.toLowerCase().includes('mir')
+        ? 'mcq_primary'
+        : 'mixed');
+
     if (existingCourse) {
       db.prepare(
         `UPDATE courses
-         SET slug = ?, title = ?, domain = ?, content_version = ?, root_path = ?, updated_at = ?
+         SET slug = ?, title = ?, domain = ?, content_version = ?, root_path = ?, default_question_format = ?, updated_at = ?
          WHERE id = ?`,
       ).run(
         manifest.slug,
@@ -499,13 +506,14 @@ export async function installCoursePackage(
         manifest.domain,
         manifest.contentVersion,
         liveDir,
+        resolvedQuestionFormat,
         nowIso,
         existingCourse.id,
       );
     } else {
       db.prepare(
-        `INSERT INTO courses (id, slug, title, domain, content_version, root_path, installed_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO courses (id, slug, title, domain, content_version, root_path, default_question_format, installed_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         manifest.courseUuid,
         manifest.slug,
@@ -513,6 +521,7 @@ export async function installCoursePackage(
         manifest.domain,
         manifest.contentVersion,
         liveDir,
+        resolvedQuestionFormat,
         nowIso,
         nowIso,
       );
@@ -1049,11 +1058,11 @@ export function readCourseLesson(
   const conceptIds =
     lessonMeta.conceptIds.length > 0 ? lessonMeta.conceptIds : frontmatter.concept_ids;
 
-  // Resolve referenced visuals (e.g., visuals/foo.svg or visuals/step.json)
+  // Resolve referenced visuals (e.g., visuals/foo.svg, visuals/bar.schema.json, or visuals/step.json)
   const visuals: CourseLessonView['visuals'] = [];
   const visualRefs = new Set<string>();
   for (const match of body.matchAll(
-    /(?:visuals\/[A-Za-z0-9_.-]+\.(?:svg|3d\.json|lab\.json|json|glb|gltf|stl|step))/g,
+    /(?:visuals\/[A-Za-z0-9_.-]+\.(?:svg|3d\.json|lab\.json|schema\.json|json|glb|gltf|stl|step))/g,
   )) {
     visualRefs.add(match[0]);
   }
@@ -1084,6 +1093,9 @@ export function readCourseLesson(
       mimeType = 'application/step';
     } else if (lowerVisual.endsWith('.lab.json')) {
       kind = 'code-lab';
+      mimeType = 'application/json';
+    } else if (lowerVisual.endsWith('.schema.json')) {
+      kind = 'interactive-schema';
       mimeType = 'application/json';
     }
 

@@ -12,7 +12,17 @@ Training frontier language models requires balancing **compute budget**, **param
 
 ## 1. Chinchilla Compute-Optimal Scaling
 
+:::visual{align=right sticky=true title="Compute-Optimal Rule of Thumb"}
+For a fixed FLOP budget $C \approx 6 N D$, scaling parameter count $N$ and training tokens $D$ in equal proportion targets roughly **$D \approx 20 N$** tokens per parameter.
+:::
+
 Under Chinchilla compute-optimal scaling laws for a fixed FLOP budget $C \approx 6 N D$, model parameter count $N$ and training token count $D$ should be scaled in equal proportion, yielding roughly **20 training tokens per parameter** [^1].
+
+$$L(x) = a \cdot x^{-b} + c$$
+
+Use the interactive curve editor below to vary the reducible loss amplitude $a$, scaling exponent $b$, and irreducible entropy floor $c$, snapshot a **Ghost** curve to compare regimes, or solve the target curve-matching exercise:
+
+![Chinchilla Scaling Law Interactive Curve](visuals/chinchilla-scaling-curve.schema.json)
 
 ## 2. BF16 and FP8 Mixed-Precision Training
 
