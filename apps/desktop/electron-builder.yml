@@ -62,6 +62,7 @@ mac:
 
 linux:
   executableName: socrates
+  artifactName: "Socrates-${version}-${arch}.${ext}"
   category: Education
   maintainer: "TwoRivers Technologies <oss@tworivers.co>"
   synopsis: "Open-source (MITNC-1.0), local-first, AI-first learning super-app"
