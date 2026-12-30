@@ -1,5 +1,6 @@
 appId: co.tworivers.socrates
 productName: Socrates
+electronVersion: "45.8.1"
 copyright: "Copyright © 2026 TwoRivers Technologies (MIT + NO CLAUDE License / MITNC-1.0)"
 
 directories:
