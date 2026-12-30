@@ -6,17 +6,58 @@ MIGRATIONS_DIR="$SCRIPT_DIR/../migrations"
 MIGRATION_0001="$MIGRATIONS_DIR/0001_init.sql"
 MIGRATION_0002="$MIGRATIONS_DIR/0002_pedagogy_udr.sql"
 MIGRATION_0003="$MIGRATIONS_DIR/0003_wave2.sql"
-TMP_DB="$(mktemp /tmp/socrates-schema-test-XXXXXX.sqlite)"
+TMP_DB="$(mktemp "${TMPDIR:-/tmp}/socrates-schema-test-XXXXXX.sqlite")"
 trap 'rm -f "$TMP_DB" "$TMP_DB-wal" "$TMP_DB-shm"' EXIT
 
+# Cross-OS SQLite runner: uses system sqlite3 when it has FTS5 (Linux/Homebrew),
+# otherwise falls back seamlessly to Node + better-sqlite3 (macOS stock / Windows).
+USE_NODE_SQLITE=0
+if [ "${FORCE_NODE_SQLITE:-0}" = "1" ] || ! command -v sqlite3 >/dev/null 2>&1 || ! sqlite3 :memory: "CREATE VIRTUAL TABLE t USING fts5(x);" >/dev/null 2>&1; then
+  USE_NODE_SQLITE=1
+fi
+
+exec_sqlite_file() {
+  local sql_file="$1"
+  if [ "$USE_NODE_SQLITE" = "1" ]; then
+    node -e "
+      import('node:fs').then(async ({ default: fs }) => {
+        const { default: Database } = await import('better-sqlite3');
+        const db = new Database(process.argv[1]);
+        try { db.exec(fs.readFileSync(process.argv[2], 'utf8')); } finally { db.close(); }
+      }).catch((e) => { console.error(e.message); process.exit(1); });
+    " "$TMP_DB" "$sql_file"
+  else
+    sqlite3 -bail "$TMP_DB" < "$sql_file"
+  fi
+}
+
 run_sql() {
-  sqlite3 -bail "$TMP_DB" "PRAGMA foreign_keys = ON; $1"
+  if [ "$USE_NODE_SQLITE" = "1" ]; then
+    node -e "
+      import('better-sqlite3').then(({ default: Database }) => {
+        const db = new Database(process.argv[1]);
+        try {
+          db.pragma('foreign_keys = ON');
+          const sql = process.argv[2].trim();
+          const hasMultiple = sql.replace(/;\s*$/, '').includes(';');
+          if (!hasMultiple && /^SELECT\b/i.test(sql)) {
+            const rows = db.prepare(sql).raw().all();
+            for (const row of rows) console.log(row.join('|'));
+          } else {
+            db.exec(sql);
+          }
+        } finally { db.close(); }
+      }).catch((e) => { console.error(e.message); process.exit(1); });
+    " "$TMP_DB" "$1"
+  else
+    sqlite3 -bail "$TMP_DB" "PRAGMA foreign_keys = ON; $1"
+  fi
 }
 
 expect_fail() {
   local label="$1"
   local sql="$2"
-  if sqlite3 -bail "$TMP_DB" "PRAGMA foreign_keys = ON; $sql" >/dev/null 2>&1; then
+  if run_sql "$sql" >/dev/null 2>&1; then
     echo "FAIL: expected error for [$label], but succeeded!"
     exit 1
   fi
@@ -24,11 +65,11 @@ expect_fail() {
 }
 
 echo "1) Applying 0001_init.sql, 0002_pedagogy_udr.sql, 0003_wave2.sql in order..."
-sqlite3 -bail "$TMP_DB" < "$MIGRATION_0001"
+exec_sqlite_file "$MIGRATION_0001"
 echo "PASS: 0001_init.sql applied cleanly"
-sqlite3 -bail "$TMP_DB" < "$MIGRATION_0002"
+exec_sqlite_file "$MIGRATION_0002"
 echo "PASS: 0002_pedagogy_udr.sql applied cleanly"
-sqlite3 -bail "$TMP_DB" < "$MIGRATION_0003"
+exec_sqlite_file "$MIGRATION_0003"
 echo "PASS: 0003_wave2.sql applied cleanly"
 
 echo "2) Seeding course, source, concepts, proposition, question..."
