@@ -79,11 +79,24 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
   }
 }
 
+function decodeBase64Utf8(b64: string): string {
+  try {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return b64;
+  }
+}
+
 function parseStepCount(kind: VisualizerPluginId, payloadBase64: string): number {
   if (kind !== 'step-diagram') return 0;
   try {
-    const binary = atob(payloadBase64);
-    const parsed = JSON.parse(binary) as { steps?: unknown[] };
+    const decoded = decodeBase64Utf8(payloadBase64);
+    const parsed = JSON.parse(decoded) as { steps?: unknown[] };
     return Array.isArray(parsed.steps) ? parsed.steps.length : 0;
   } catch {
     return 0;
@@ -96,10 +109,10 @@ function parseTelemetryConfig(
 ): ReturnType<typeof resolveTelemetryChannels> {
   if (kind !== 'three-cad') return null;
   try {
-    const binary = atob(payloadBase64);
-    const trimmed = binary.trimStart();
+    const decoded = decodeBase64Utf8(payloadBase64);
+    const trimmed = decoded.trimStart();
     if (!trimmed.startsWith('{')) return null;
-    const parsed = JSON.parse(binary) as Record<string, unknown>;
+    const parsed = JSON.parse(decoded) as Record<string, unknown>;
     return resolveTelemetryChannels({
       preset: typeof parsed.preset === 'string' ? parsed.preset : undefined,
       telemetryPreset:
@@ -165,7 +178,7 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
   if (kind === 'interactive-schema') {
     let parsedSchema: InteractiveSchemaDefinition = INTERACTIVE_SCHEMA_PRESETS.parabola_shift;
     try {
-      const decoded = atob(payloadBase64);
+      const decoded = decodeBase64Utf8(payloadBase64);
       const raw = JSON.parse(decoded) as Record<string, unknown>;
       if (raw && (raw.mode === 'function_curve' || raw.mode === 'causal_svg_states')) {
         parsedSchema = raw as unknown as InteractiveSchemaDefinition;

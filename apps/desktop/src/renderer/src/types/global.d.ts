@@ -58,6 +58,7 @@ export interface SocratesDesktopApi {
   pickDirectory(title?: string): Promise<{ cancelled: boolean; path?: string }>;
   importCourseFolder(params: {
     sourceDir?: string;
+    sourceDirs?: string[];
     overwrite?: boolean;
   }): Promise<Record<string, unknown>>;
   exportCourseFolder(params: {

@@ -464,11 +464,56 @@ export const MarkdownContent: React.FC<{ markdown: string; className?: string }>
       ) : (
         <span className="text-xs font-mono text-[#6E6E73]">[Blocked media URL]</span>
       );
+    } else if (parsed.kind === 'block') {
+      const rawLines = parsed.description
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      const bulletLines = rawLines.filter((l) => /^[-*•]\s+/.test(l));
+      const allBullets = rawLines.length > 0 && bulletLines.length === rawLines.length;
+
+      return (
+        <figure className="w-full rounded-2xl border border-[#0071E3]/18 bg-[#F8FAFC] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+          <div className="space-y-2.5 text-left">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#0071E3] shrink-0" />
+              <div className="text-sm font-semibold text-[#1D1D1F]">{parsed.title}</div>
+            </div>
+            {rawLines.length > 0 &&
+              (allBullets ? (
+                <ul className="list-disc pl-5 space-y-1.5 text-[13px] leading-[1.6] text-[#3A3A3C]">
+                  {rawLines.map((item, idx) => (
+                    <li key={`${keyPrefix}-b-${idx}`} dir="auto">
+                      {renderInline(item.replace(/^[-*•]\s+/, ''), `${keyPrefix}-bi-${idx}`)}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="space-y-1.5 text-[13px] leading-[1.6] text-[#3A3A3C]">
+                  {rawLines.map((item, idx) =>
+                    /^[-*•]\s+/.test(item) ? (
+                      <div key={`${keyPrefix}-l-${idx}`} dir="auto" className="flex gap-2">
+                        <span className="text-[#0071E3] select-none">•</span>
+                        <span>
+                          {renderInline(item.replace(/^[-*•]\s+/, ''), `${keyPrefix}-li-${idx}`)}
+                        </span>
+                      </div>
+                    ) : (
+                      <p key={`${keyPrefix}-p-${idx}`} dir="auto">
+                        {renderInline(item, `${keyPrefix}-pi-${idx}`)}
+                      </p>
+                    ),
+                  )}
+                </div>
+              ))}
+          </div>
+        </figure>
+      );
     } else {
       body = (
         <div className="w-full space-y-2 text-center">
           <div className="inline-flex items-center rounded-full bg-[#0071E3]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#0071E3]">
-            {parsed.kind === 'block' ? 'Visual Block' : 'Visual Directive'}
+            Visual Directive
           </div>
           <div className="text-sm font-semibold text-[#1D1D1F]">{parsed.title}</div>
           {visualId && (
@@ -497,7 +542,7 @@ export const MarkdownContent: React.FC<{ markdown: string; className?: string }>
         >
           <span className="font-semibold text-[#1D1D1F]">{parsed.title}</span>
           <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide">
-            {parsed.kind === 'block' ? 'visual' : parsed.kind}
+            {parsed.kind}
           </span>
         </figcaption>
       </figure>
@@ -573,10 +618,17 @@ export const MarkdownContent: React.FC<{ markdown: string; className?: string }>
     if (parsedVisual) {
       if (isRightStickyVisual(parsedVisual)) {
         const collected = collectFollowingParagraphs(lines, parsedVisual.nextIndex);
-        elements.push(
-          renderRightStickyRow(collected.paragraphs, parsedVisual, `${i}`),
-        );
-        i = collected.nextIndex;
+        if (collected.paragraphs.length > 0) {
+          elements.push(
+            renderRightStickyRow(collected.paragraphs, parsedVisual, `${i}`),
+          );
+          i = collected.nextIndex;
+          continue;
+        }
+        // No explanatory prose follows before the next heading/block — render cleanly full-width
+        // instead of leaving an awkward empty left column beside a right-docked box.
+        elements.push(renderCenterVisual(parsedVisual, `${i}`));
+        i = parsedVisual.nextIndex;
         continue;
       }
       elements.push(renderCenterVisual(parsedVisual, `${i}`));

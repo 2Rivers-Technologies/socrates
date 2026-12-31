@@ -121,8 +121,11 @@ const api: SocratesDesktopApi = {
   }) => ipcRenderer.invoke('socrates:shell:execCommand', params),
   pickDirectory: (title?: string) =>
     ipcRenderer.invoke('socrates:dialog:pickDirectory', { title }),
-  importCourseFolder: (params: { sourceDir?: string; overwrite?: boolean }) =>
-    ipcRenderer.invoke('socrates:courses:importFolder', params),
+  importCourseFolder: (params: {
+    sourceDir?: string;
+    sourceDirs?: string[];
+    overwrite?: boolean;
+  }) => ipcRenderer.invoke('socrates:courses:importFolder', params),
   exportCourseFolder: (params: { courseId: string; targetDir?: string }) =>
     ipcRenderer.invoke('socrates:courses:exportFolder', params),
   runBackupNow: (params?: { targetDir?: string; targetCloudDir?: string }) =>

@@ -38,6 +38,9 @@ vi.mock('electron', () => ({
   nativeImage: {
     createFromPath: vi.fn(() => ({ isEmpty: () => true })),
   },
+  protocol: {
+    handle: vi.fn(),
+  },
   safeStorage: {
     isEncryptionAvailable: vi.fn(() => false),
     getSelectedStorageBackend: vi.fn(() => 'unknown'),
@@ -61,6 +64,7 @@ import {
 } from '../src/main/core-supervisor.js';
 import {
   assertTrustedSenderForWindow,
+  discoverCoursePackDirs,
   isAllowedNavigation,
   resolveRuntimeEnv,
 } from '../src/main/index.js';
@@ -632,5 +636,39 @@ describe('HIGH-06: UdsClient IPC auth token handshake against authenticated Core
     } finally {
       await supervisor.stop();
     }
+  });
+});
+
+describe('Batch & Parent-Folder Course Pack Discovery', () => {
+  it('discovers single course folders, multi-selected folders, and parent folders while skipping hidden/symlink dirs', () => {
+    const parent = makeTempDir();
+    const courseA = path.join(parent, 'course-01');
+    const courseB = path.join(parent, 'course-02');
+    const nestedGroup = path.join(parent, 'bundle');
+    const courseC = path.join(nestedGroup, 'course-03');
+    const hiddenCourse = path.join(parent, '.hidden-course');
+    const standalone = makeTempDir();
+
+    for (const dir of [courseA, courseB, courseC, hiddenCourse, standalone]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'course.json'), '{}', 'utf8');
+    }
+
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(standalone, path.join(parent, 'symlinked-course'), 'dir');
+    }
+
+    // Selecting the parent folder auto-discovers course-01, course-02, and nested course-03,
+    // skipping .hidden-course and symlinked-course
+    const fromParent = discoverCoursePackDirs([parent]);
+    expect(fromParent).toEqual([courseC, courseA, courseB].sort((a, b) => a.localeCompare(b)));
+
+    // Multi-selecting individual courses + a parent folder deduplicates cleanly
+    const fromMulti = discoverCoursePackDirs([standalone, courseA, parent]);
+    expect(fromMulti).toContain(standalone);
+    expect(fromMulti).toContain(courseA);
+    expect(fromMulti).toContain(courseB);
+    expect(fromMulti).toContain(courseC);
+    expect(fromMulti.filter((d) => d === courseA)).toHaveLength(1);
   });
 });

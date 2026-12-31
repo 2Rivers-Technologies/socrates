@@ -247,6 +247,7 @@ const PickDirectorySchema = z
 const ImportCourseFolderSchema = z
   .object({
     sourceDir: z.string().optional(),
+    sourceDirs: z.array(z.string().min(1)).optional(),
     overwrite: z.boolean().optional(),
   })
   .default({});
@@ -296,6 +297,69 @@ function getRendererIndexPath(): string {
   return path.join(__dirname, '../renderer/index.html');
 }
 
+/**
+ * Discovers all valid Socrates Course Pack folders (directories containing
+ * `course.json`) from one or more user-selected folders:
+ * - If a selected directory directly contains `course.json`, it is included as-is.
+ * - Otherwise, direct and depth-2 subdirectories are scanned (skipping symlinks,
+ *   hidden folders, `node_modules`, and `private`) so selecting a parent folder
+ *   like `mir-cardio-courses/` imports every course inside automatically.
+ */
+export function discoverCoursePackDirs(selectedDirs: string[], maxDepth = 2): string[] {
+  const discovered: string[] = [];
+  const seen = new Set<string>();
+  const SKIP_DIRS = new Set(['node_modules', 'private', '.git', '__MACOSX']);
+
+  const hasCourseManifest = (dir: string): boolean => {
+    try {
+      const manifestPath = path.join(dir, 'course.json');
+      const st = fs.lstatSync(manifestPath);
+      return st.isFile() && !st.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  };
+
+  const scan = (dir: string, depth: number): void => {
+    const resolved = path.resolve(dir);
+    if (seen.has(resolved)) return;
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(resolved);
+    } catch {
+      return;
+    }
+    if (!st.isDirectory() || st.isSymbolicLink()) return;
+
+    if (hasCourseManifest(resolved)) {
+      seen.add(resolved);
+      discovered.push(resolved);
+      return;
+    }
+    if (depth >= maxDepth) return;
+
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(resolved, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
+      scan(path.join(resolved, entry.name), depth + 1);
+    }
+  };
+
+  for (const rawDir of selectedDirs) {
+    const trimmed = rawDir.trim();
+    if (!trimmed) continue;
+    scan(trimmed, 0);
+  }
+  return discovered;
+}
+
 async function pickAndApproveDirectory(title: string): Promise<string | null> {
   if (!mainWindow || mainWindow.isDestroyed()) {
     throw new Error('Main window is not available.');
@@ -309,6 +373,24 @@ async function pickAndApproveDirectory(title: string): Promise<string | null> {
   }
   const resolved = path.resolve(result.filePaths[0]);
   approvedHostDirs.add(resolved);
+  return resolved;
+}
+
+async function pickAndApproveDirectories(title: string): Promise<string[] | null> {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('Main window is not available.');
+  }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title,
+    properties: ['openDirectory', 'multiSelections'],
+  });
+  if (result.canceled || result.filePaths.length === 0) {
+    return null;
+  }
+  const resolved = result.filePaths.map((p) => path.resolve(p));
+  for (const dir of resolved) {
+    approvedHostDirs.add(dir);
+  }
   return resolved;
 }
 
@@ -513,14 +595,96 @@ function registerIpcHandlers(dataDir: string): void {
       throw new Error('Core Engine is not running.');
     }
     const parsed = ImportCourseFolderSchema.parse(rawParams ?? {});
-    const target = await resolveApprovedDirectory(
-      parsed.sourceDir,
-      'Select Course Folder to Import',
-    );
-    if (target.cancelled) {
-      return { cancelled: true };
+
+    let selectedDirs: string[];
+    const suppliedList =
+      parsed.sourceDirs && parsed.sourceDirs.length > 0
+        ? parsed.sourceDirs
+        : parsed.sourceDir?.trim()
+          ? [parsed.sourceDir.trim()]
+          : [];
+
+    if (suppliedList.length > 0) {
+      selectedDirs = suppliedList.map((raw) => {
+        const resolved = path.resolve(raw);
+        if (!approvedHostDirs.has(resolved)) {
+          throw new Error(
+            `Directory "${resolved}" was not approved via the native directory picker.`,
+          );
+        }
+        return resolved;
+      });
+    } else {
+      const picked = await pickAndApproveDirectories(
+        'Select Course Folder(s) or a Parent Folder',
+      );
+      if (!picked || picked.length === 0) {
+        return { cancelled: true };
+      }
+      selectedDirs = picked;
     }
-    return coreSupervisor.call('courses.importFolder', { sourceDir: target.dir });
+
+    const courseDirs = discoverCoursePackDirs(selectedDirs);
+    if (courseDirs.length === 0) {
+      throw new Error(
+        'No Socrates Course Packs (folders containing course.json) were found in the selected folder(s).',
+      );
+    }
+
+    for (const dir of courseDirs) {
+      approvedHostDirs.add(dir);
+    }
+
+    const imported: Array<{
+      slug: string;
+      sourceDir: string;
+      importedLessons: number;
+      importedConcepts: number;
+      importedQuestions: number;
+    }> = [];
+    const errors: Array<{ sourceDir: string; folderName: string; message: string }> = [];
+
+    for (const courseDir of courseDirs) {
+      try {
+        const res = await coreSupervisor.call('courses.importFolder', { sourceDir: courseDir });
+        imported.push({
+          slug: res.slug,
+          sourceDir: courseDir,
+          importedLessons: res.importedLessons,
+          importedConcepts: res.importedConcepts,
+          importedQuestions: res.importedQuestions,
+        });
+      } catch (err) {
+        errors.push({
+          sourceDir: courseDir,
+          folderName: path.basename(courseDir),
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (imported.length === 0 && errors.length > 0) {
+      throw new Error(
+        `Failed to import ${errors.length} course(s): ${errors
+          .map((e) => `${e.folderName}: ${e.message}`)
+          .join('; ')}`,
+      );
+    }
+
+    const totalLessons = imported.reduce((acc, item) => acc + item.importedLessons, 0);
+    const totalConcepts = imported.reduce((acc, item) => acc + item.importedConcepts, 0);
+    const totalQuestions = imported.reduce((acc, item) => acc + item.importedQuestions, 0);
+
+    return {
+      cancelled: false,
+      slug: imported[0]?.slug ?? '',
+      importedLessons: totalLessons,
+      importedConcepts: totalConcepts,
+      importedQuestions: totalQuestions,
+      totalCourses: imported.length,
+      imported,
+      errors,
+    };
   });
 
   ipcMain.handle('socrates:courses:exportFolder', async (event, rawParams: unknown) => {

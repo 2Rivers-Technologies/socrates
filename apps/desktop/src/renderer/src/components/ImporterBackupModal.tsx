@@ -20,7 +20,7 @@ import type {
 } from '@socrates/contracts';
 import type { CoreRpcClientLike } from '../lib/core-client';
 
-type ModalTab = 'mir' | 'anki' | 'pack_backup' | 'registry' | 'pdf_calibrator';
+type ModalTab = 'pack_backup' | 'jsonl' | 'anki' | 'registry' | 'pdf_calibrator';
 
 export interface ImporterBackupModalProps {
   coreClient: CoreRpcClientLike;
@@ -37,14 +37,14 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
   onClose,
   onCoursesUpdated,
 }) => {
-  const [activeTab, setActiveTab] = useState<ModalTab>('mir');
+  const [activeTab, setActiveTab] = useState<ModalTab>('pack_backup');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // MIR JSONL state
-  const [mirCourseId, setMirCourseId] = useState<string>(courses[0]?.id ?? '');
-  const [mirJsonl, setMirJsonl] = useState('');
+  // Question Bank (JSONL) state
+  const [jsonlCourseId, setJsonlCourseId] = useState<string>(courses[0]?.id ?? '');
+  const [jsonlText, setJsonlText] = useState('');
   const [confirmOfficialKey, setConfirmOfficialKey] = useState(true);
 
   // Anki JSON state
@@ -99,19 +99,19 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
     setErrorMsg(null);
   };
 
-  const handleImportMir = async (e: React.FormEvent): Promise<void> => {
+  const handleImportJsonl = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!mirJsonl.trim()) return;
+    if (!jsonlText.trim()) return;
     setBusy(true);
     clearFeedback();
     try {
       const res = await coreClient.call('importers.importMirJsonl', {
-        courseId: mirCourseId || undefined,
-        jsonlText: mirJsonl,
+        courseId: jsonlCourseId || undefined,
+        jsonlText,
         confirmOfficialKey,
       });
       setStatusMsg(
-        `Imported ${res.importedCount} MIR questions (${res.createdCardsCount} FSRS cards created, ${res.skippedCount} skipped).`,
+        `Imported ${res.importedCount} questions (${res.createdCardsCount} FSRS cards created, ${res.skippedCount} skipped).`,
       );
       await onCoursesUpdated();
     } catch (err) {
@@ -171,11 +171,35 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
         importedLessons: number;
         importedConcepts: number;
         importedQuestions: number;
+        totalCourses?: number;
+        imported?: Array<{
+          slug: string;
+          importedLessons: number;
+          importedConcepts: number;
+          importedQuestions: number;
+        }>;
+        errors?: Array<{ folderName: string; message: string }>;
       };
       if (res.cancelled) return;
-      setStatusMsg(
-        `Imported "${res.slug}" (${res.importedLessons} lessons, ${res.importedConcepts} concepts, ${res.importedQuestions} questions).`,
-      );
+      const importedList = Array.isArray(res.imported) ? res.imported : [];
+      const errorList = Array.isArray(res.errors) ? res.errors : [];
+      if (importedList.length > 1) {
+        const names = importedList.map((item) => item.slug).join(', ');
+        setStatusMsg(
+          `Imported ${importedList.length} courses (${res.importedLessons} lessons, ${res.importedConcepts} concepts, ${res.importedQuestions} questions): ${names}.`,
+        );
+      } else {
+        setStatusMsg(
+          `Imported "${res.slug}" (${res.importedLessons} lessons, ${res.importedConcepts} concepts, ${res.importedQuestions} questions).`,
+        );
+      }
+      if (errorList.length > 0) {
+        setErrorMsg(
+          `${errorList.length} folder(s) skipped: ${errorList
+            .map((e) => `${e.folderName} (${e.message})`)
+            .join('; ')}`,
+        );
+      }
       await onCoursesUpdated();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -339,17 +363,33 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              setActiveTab('mir');
+              setActiveTab('pack_backup');
               clearFeedback();
             }}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer ${
-              activeTab === 'mir'
+              activeTab === 'pack_backup'
+                ? 'bg-[#1D1D1F] text-white'
+                : 'text-[#6E6E73] hover:bg-black/[0.05]'
+            }`}
+          >
+            <CloudUpload className="h-3.5 w-3.5" />
+            <span>Course Packs &amp; Backup</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('jsonl');
+              clearFeedback();
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer ${
+              activeTab === 'jsonl'
                 ? 'bg-[#1D1D1F] text-white'
                 : 'text-[#6E6E73] hover:bg-black/[0.05]'
             }`}
           >
             <FileJson className="h-3.5 w-3.5" />
-            <span>MIR / JSONL Bank</span>
+            <span>Question Bank (JSONL)</span>
           </button>
 
           <button
@@ -366,22 +406,6 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
           >
             <Layers className="h-3.5 w-3.5" />
             <span>Anki Deck</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('pack_backup');
-              clearFeedback();
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer ${
-              activeTab === 'pack_backup'
-                ? 'bg-[#1D1D1F] text-white'
-                : 'text-[#6E6E73] hover:bg-black/[0.05]'
-            }`}
-          >
-            <CloudUpload className="h-3.5 w-3.5" />
-            <span>Course Pack &amp; Cloud Backup</span>
           </button>
 
           <button
@@ -432,13 +456,23 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
             </div>
           )}
 
-          {activeTab === 'mir' && (
-            <form onSubmit={handleImportMir} className="space-y-4">
+          {activeTab === 'jsonl' && (
+            <form onSubmit={handleImportJsonl} className="space-y-4">
+              <div className="rounded-xl border border-[#0071E3]/15 bg-[#0071E3]/[0.04] px-3.5 py-2.5 text-xs text-[#3A3A3C] leading-relaxed">
+                <strong className="text-[#1D1D1F]">What this is:</strong> Bulk-import practice
+                questions for any subject in JSON Lines format (one JSON object per line). Paste
+                lines with <code className="font-mono text-[11px]">stem</code>,{' '}
+                <code className="font-mono text-[11px]">options</code>,{' '}
+                <code className="font-mono text-[11px]">answer</code>, and optional{' '}
+                <code className="font-mono text-[11px]">explanation</code>. Keep{' '}
+                <em>Confirm official key</em> checked to add them directly to your review queue.
+              </div>
+
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[#1D1D1F]">Target Course (Optional)</label>
                 <select
-                  value={mirCourseId}
-                  onChange={(e) => setMirCourseId(e.target.value)}
+                  value={jsonlCourseId}
+                  onChange={(e) => setJsonlCourseId(e.target.value)}
                   className="w-full rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-xs focus:border-[#0071E3] focus:outline-none"
                 >
                   <option value="">Auto / Unassigned</option>
@@ -451,10 +485,10 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[#1D1D1F]">MIR JSONL Lines</label>
+                <label className="text-xs font-medium text-[#1D1D1F]">Question Bank JSONL Lines</label>
                 <textarea
-                  value={mirJsonl}
-                  onChange={(e) => setMirJsonl(e.target.value)}
+                  value={jsonlText}
+                  onChange={(e) => setJsonlText(e.target.value)}
                   placeholder='{"stem":"...","options":["A","B","C","D"],"answer":"A","explanation":"..."}'
                   rows={6}
                   className="w-full rounded-xl border border-black/[0.12] bg-[#FBFBFD] px-3 py-2 font-mono text-xs focus:border-[#0071E3] focus:outline-none"
@@ -468,16 +502,16 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
                   onChange={(e) => setConfirmOfficialKey(e.target.checked)}
                   className="rounded border-black/20 text-[#0071E3]"
                 />
-                <span>Confirm official key (marks imported items as human_confirmed for FSRS)</span>
+                <span>Confirm official key (marks imported items as verified for FSRS review)</span>
               </label>
 
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  disabled={busy || !mirJsonl.trim()}
+                  disabled={busy || !jsonlText.trim()}
                   className="rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-medium text-white hover:bg-[#0077ED] disabled:opacity-40 cursor-pointer"
                 >
-                  {busy ? 'Importing...' : 'Import MIR JSONL'}
+                  {busy ? 'Importing...' : 'Import Question Bank'}
                 </button>
               </div>
             </form>
@@ -485,6 +519,16 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
 
           {activeTab === 'anki' && (
             <form onSubmit={handleImportAnki} className="space-y-4">
+              <div className="rounded-xl border border-[#0071E3]/15 bg-[#0071E3]/[0.04] px-3.5 py-2.5 text-xs text-[#3A3A3C] leading-relaxed">
+                <strong className="text-[#1D1D1F]">What this is:</strong> Import flashcards exported
+                from Anki as a JSON array of objects (
+                <code className="font-mono text-[11px]">guid</code>,{' '}
+                <code className="font-mono text-[11px]">frontHtml</code>,{' '}
+                <code className="font-mono text-[11px]">backHtml</code>, optional{' '}
+                <code className="font-mono text-[11px]">tags</code>). Link to a course or leave as a
+                standalone deck, and check <em>Human-confirm</em> to schedule cards immediately in
+                FSRS.
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[#1D1D1F]">Deck Name</label>
@@ -548,27 +592,38 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
 
           {activeTab === 'pack_backup' && (
             <div className="space-y-5">
-              {/* Import Course Pack */}
+              <div className="rounded-xl border border-[#0071E3]/15 bg-[#0071E3]/[0.04] px-3.5 py-2.5 text-xs text-[#3A3A3C] leading-relaxed">
+                <strong className="text-[#1D1D1F]">What this is:</strong> Complete Socrates Course
+                Pack folders (each containing a{' '}
+                <code className="font-mono text-[11px]">course.json</code>, lessons, visuals, and
+                questions). Click <em>Choose Folder(s)</em> to pick one course, Cmd/Ctrl-click
+                several courses at once, or select a parent folder to auto-import every course
+                inside.
+              </div>
+
+              {/* Import Course Pack(s) */}
               <div className="rounded-xl border border-black/[0.08] p-4 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1D1D1F]">
-                  <FolderInput className="h-3.5 w-3.5 text-[#0071E3]" />
-                  <span>Import Shareable Course Pack Folder</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1D1D1F]">
+                    <FolderInput className="h-3.5 w-3.5 text-[#0071E3]" />
+                    <span>Import Course Pack Folder(s)</span>
+                  </div>
+                  <span className="text-[11px] text-[#6E6E73]">
+                    Single, multi-select, or parent folder
+                  </span>
                 </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={importFolderDir}
-                    onChange={(e) => setImportFolderDir(e.target.value)}
-                    placeholder="/path/to/course-pack"
-                    className="flex-1 rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-xs focus:border-[#0071E3] focus:outline-none"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleImportCourseFolder()}
-                    className="rounded-xl bg-[#1D1D1F] px-3.5 py-2 text-xs font-medium text-white hover:bg-black disabled:opacity-40 cursor-pointer"
+                    onClick={() => {
+                      setImportFolderDir('');
+                      void handleImportCourseFolder();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-medium text-white hover:bg-[#0077ED] disabled:opacity-40 cursor-pointer"
                   >
-                    Import
+                    <FolderInput className="h-3.5 w-3.5" />
+                    <span>{busy ? 'Importing...' : 'Choose Course Folder(s) or Parent Folder…'}</span>
                   </button>
                 </div>
               </div>
@@ -645,6 +700,12 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
 
           {activeTab === 'registry' && (
             <div className="space-y-5">
+              <div className="rounded-xl border border-[#0071E3]/15 bg-[#0071E3]/[0.04] px-3.5 py-2.5 text-xs text-[#3A3A3C] leading-relaxed">
+                <strong className="text-[#1D1D1F]">What this is:</strong> Open-licensed community
+                Course Packs you can install in 1 click, plus a privacy linter to verify your own
+                course folder contains no private notes, databases, or API keys before sharing.
+              </div>
+
               {/* Search Catalog */}
               <div className="flex gap-2">
                 <input
@@ -717,7 +778,7 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
                   />
                   <button
                     type="button"
-                    disabled={busy || !lintDir.trim()}
+                    disabled={busy}
                     onClick={() => void handleLintCourseDir()}
                     className="rounded-xl bg-[#1D1D1F] px-3.5 py-2 text-xs font-medium text-white hover:bg-black disabled:opacity-40 cursor-pointer"
                   >
@@ -743,6 +804,12 @@ export const ImporterBackupModal: React.FC<ImporterBackupModalProps> = ({
 
           {activeTab === 'pdf_calibrator' && (
             <form onSubmit={handleCalibratePdf} className="space-y-4">
+              <div className="rounded-xl border border-[#0071E3]/15 bg-[#0071E3]/[0.04] px-3.5 py-2.5 text-xs text-[#3A3A3C] leading-relaxed">
+                <strong className="text-[#1D1D1F]">What this is:</strong> Aligns page numbers when
+                your local PDF textbook is a different edition than a course&apos;s citations. Pick
+                the course, enter a page number from your PDF, and paste a paragraph from that page
+                to compute the page offset automatically.
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[#1D1D1F]">Course</label>

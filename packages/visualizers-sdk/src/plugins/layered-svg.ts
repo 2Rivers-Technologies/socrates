@@ -196,6 +196,7 @@ function layeredSvgBootstrap(): void {
     'text',
     'tspan',
     'defs',
+    'clipPath',
     'linearGradient',
     'radialGradient',
     'stop',
@@ -210,12 +211,16 @@ function layeredSvgBootstrap(): void {
     'xmlns',
     'x',
     'y',
+    'dx',
+    'dy',
     'x1',
     'y1',
     'x2',
     'y2',
     'cx',
     'cy',
+    'fx',
+    'fy',
     'r',
     'rx',
     'ry',
@@ -230,13 +235,18 @@ function layeredSvgBootstrap(): void {
     'stroke-linecap',
     'stroke-linejoin',
     'stroke-dasharray',
+    'stroke-dashoffset',
+    'stroke-miterlimit',
+    'clip-path',
     'opacity',
     'transform',
     'text-anchor',
     'dominant-baseline',
     'font-size',
     'font-weight',
+    'font-style',
     'font-family',
+    'text-decoration',
     'letter-spacing',
     'id',
     'class',
@@ -244,6 +254,7 @@ function layeredSvgBootstrap(): void {
     'stop-color',
     'stop-opacity',
     'gradientUnits',
+    'spreadMethod',
     'markerWidth',
     'markerHeight',
     'refX',
@@ -253,6 +264,7 @@ function layeredSvgBootstrap(): void {
     'marker-start',
     'marker-mid',
     'preserveAspectRatio',
+    'xml:space',
     'data-part-id',
     'data-label',
     'data-explode-x',
@@ -416,7 +428,11 @@ function layeredSvgBootstrap(): void {
     if (safeSvg) {
       container.replaceChildren(safeSvg);
     } else {
-      container.replaceChildren();
+      const msg = document.createElement('div');
+      msg.style.cssText =
+        'display:flex;align-items:center;justify-content:center;height:100%;padding:16px;font-size:12px;color:#6e6e73;text-align:center;';
+      msg.textContent = 'Unable to render SVG diagram (invalid or unsupported XML markup).';
+      container.replaceChildren(msg);
     }
     currentParts = discoverParts();
     applyViewTransform();
