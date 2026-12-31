@@ -9,6 +9,7 @@ import {
   Menu,
   MessageChannelMain,
   nativeImage,
+  protocol,
   safeStorage,
   session,
   WebContentsView,
@@ -19,6 +20,15 @@ import {
 } from 'electron';
 import { z } from 'zod';
 import { ProviderIdSchema, type ProviderId } from '@socrates/contracts';
+import {
+  buildVisualizerCsp,
+  createCodeLabSrcdoc,
+  createInteractiveSchemaSrcdoc,
+  createLayeredSvgSrcdoc,
+  createStepDiagramSrcdoc,
+  createThreeCadSrcdoc,
+  generateCspNonce,
+} from '@socrates/visualizers-sdk';
 import { CoreRendererBridge } from './bridge.js';
 import { CoreSupervisor } from './core-supervisor.js';
 import { VaultService } from './vault.js';
@@ -624,13 +634,69 @@ function registerIpcHandlers(dataDir: string): void {
   });
 }
 
+function buildVisualizerProtocolResponse(requestUrl: string): Response {
+  let parsed: URL;
+  try {
+    parsed = new URL(requestUrl);
+  } catch {
+    return new Response('Bad Request', { status: 400 });
+  }
+  if (parsed.protocol !== 'socrates-viz:' || parsed.hostname !== 'mount') {
+    return new Response('Not Found', { status: 404 });
+  }
+
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const plugin = segments[0];
+  const theme = segments[1] === 'dark' ? 'dark' : 'light';
+  const nonce = generateCspNonce();
+
+  let html: string;
+  switch (plugin) {
+    case 'layered-svg':
+      html = createLayeredSvgSrcdoc(nonce, theme);
+      break;
+    case 'step-diagram':
+      html = createStepDiagramSrcdoc(nonce, theme);
+      break;
+    case 'three-cad':
+      html = createThreeCadSrcdoc(nonce, theme);
+      break;
+    case 'code-lab':
+      html = createCodeLabSrcdoc(nonce, theme);
+      break;
+    case 'interactive-schema':
+      html = createInteractiveSchemaSrcdoc(nonce, theme);
+      break;
+    default:
+      return new Response('Unknown visualizer plugin', { status: 404 });
+  }
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': buildVisualizerCsp(nonce),
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function registerVisualizerProtocol(): void {
+  protocol.handle('socrates-viz', (request) => buildVisualizerProtocolResponse(request.url));
+}
+
 function configureRendererCsp(win: BrowserWindow): void {
   const devUrl = getRendererEntryUrl();
   const csp = devUrl
-    ? "default-src 'self' http://localhost:* http://127.0.0.1:*; script-src 'self' 'unsafe-inline' http://localhost:* http://127.0.0.1:*; style-src 'self' 'unsafe-inline' http://localhost:* http://127.0.0.1:*; img-src 'self' data: blob:; frame-src 'self' data: blob:; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;"
-    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' data: blob:; connect-src 'none';";
+    ? "default-src 'self' http://localhost:* http://127.0.0.1:*; script-src 'self' 'unsafe-inline' http://localhost:* http://127.0.0.1:*; style-src 'self' 'unsafe-inline' http://localhost:* http://127.0.0.1:*; img-src 'self' data: blob:; frame-src 'self' data: blob: socrates-viz:; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;"
+    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' data: blob: socrates-viz:; connect-src 'none';";
 
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+    // Preserve the per-mount 128-bit nonce CSP served by `socrates-viz://`
+    if (details.url.startsWith('socrates-viz://')) {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
     callback({
       responseHeaders: {
         ...details.responseHeaders,
@@ -909,6 +975,7 @@ if (hasSingleInstanceLock) {
         copyright: 'Copyright © 2026 TwoRivers Technologies (MIT + NO CLAUDE / MITNC-1.0)',
       });
       installApplicationMenu();
+      registerVisualizerProtocol();
 
       const dataDir = resolveDataDir();
       vaultService = new VaultService({

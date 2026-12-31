@@ -299,10 +299,21 @@ export const VisualizerFrame: React.FC<VisualizerFrameProps> = ({
     const iframe = iframeRef.current;
     if (!iframe) return;
 
+    const effectiveTheme = kind === 'three-cad' ? 'dark' : theme;
+    const isElectronDesktop =
+      typeof window !== 'undefined' && Boolean(window.socratesDesktop);
+    const mountNonceId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
     const host = new VisualizerHostController({
       iframe,
       plugin: kind,
-      theme: kind === 'three-cad' ? 'dark' : theme,
+      theme: effectiveTheme,
+      iframeSrc: isElectronDesktop
+        ? `socrates-viz://mount/${encodeURIComponent(kind)}/${encodeURIComponent(effectiveTheme)}/${encodeURIComponent(mountNonceId)}`
+        : undefined,
     });
     hostRef.current = host;
 

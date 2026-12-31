@@ -43,6 +43,12 @@ export interface VisualizerHostOptions {
   iframe: HTMLIFrameElement;
   plugin: VisualizerPluginId;
   theme?: VisualizerTheme;
+  /**
+   * Optional isolated protocol URL (e.g. `socrates-viz://mount/...`) served by
+   * Electron Main with its own per-mount 128-bit nonce CSP header so strict
+   * parent `script-src 'self'` CSP never blocks the sandboxed iframe script.
+   */
+  iframeSrc?: string;
 }
 
 function toArrayBuffer(bytes: ArrayBuffer | string): ArrayBuffer {
@@ -63,6 +69,7 @@ export class VisualizerHostController {
   private readonly iframe: HTMLIFrameElement;
   private readonly plugin: VisualizerPluginId;
   private readonly theme: VisualizerTheme;
+  private readonly iframeSrc?: string;
   private port: MessagePort | null = null;
   private eventHandler: VisualizerEventHandler | null = null;
   private loadListener: (() => void) | null = null;
@@ -73,6 +80,7 @@ export class VisualizerHostController {
     this.iframe = options.iframe;
     this.plugin = options.plugin;
     this.theme = options.theme ?? 'light';
+    this.iframeSrc = options.iframeSrc;
     this.mount();
   }
 
@@ -108,11 +116,16 @@ export class VisualizerHostController {
   }
 
   private mount(): void {
-    const nonce = generateCspNonce();
     this.iframe.setAttribute('sandbox', IFRAME_SANDBOX_ATTR);
-    this.iframe.srcdoc = this.buildSrcdoc(nonce);
     this.loadListener = () => this.onLoad();
     this.iframe.addEventListener('load', this.loadListener);
+    if (this.iframeSrc) {
+      this.iframe.removeAttribute('srcdoc');
+      this.iframe.src = this.iframeSrc;
+    } else {
+      const nonce = generateCspNonce();
+      this.iframe.srcdoc = this.buildSrcdoc(nonce);
+    }
   }
 
   private onLoad(): void {
@@ -236,6 +249,10 @@ export class VisualizerHostController {
       this.port.close();
       this.port = null;
     }
-    this.iframe.srcdoc = '';
+    if (this.iframeSrc) {
+      this.iframe.src = 'about:blank';
+    } else {
+      this.iframe.srcdoc = '';
+    }
   }
 }
